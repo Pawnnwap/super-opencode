@@ -71,7 +71,7 @@ def build_supervisor_config(
         "openai_api_key": str(session_state.get("openai_key", "") or ""),
         "openai_base_url": str(session_state.get("base_url", "") or "").strip(),
         "enable_jev_decisions": bool(
-            session_state.get("enable_jev_decisions", False),
+            session_state.get("enable_jev_decisions", True),
         ),
         "jev_decision_url": str(
             session_state.get("jev_decision_url", "") or "",

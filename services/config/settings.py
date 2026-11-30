@@ -106,10 +106,10 @@ DEFAULTS: dict = {
     "enable_supervisor_skills": True,
     "supervisor_skills_dir": "",
     "npm_registry": "https://registry.npmmirror.com",
-    # Structured decision service (jev): opt-in arbiter for the closing
-    # decision. Disabled by default; the URL is pre-filled with the local
-    # deployment used by this machine.
-    "enable_jev_decisions": False,
+    # Structured decision service (jev): arbiter for the closing decision.
+    # On by default; the URL is pre-filled with the local deployment used by
+    # this machine, and an empty URL keeps the legacy heuristics.
+    "enable_jev_decisions": True,
     "jev_decision_url": "http://192.168.18.65/systemone/api/v1/systemone",
     "jev_decision_api_key": "",
     "jev_decision_timeout": 20,

@@ -381,9 +381,9 @@ evidence, and does not override a terminal ruling.
 Text regexes cannot see every way a judge can say "this is over", nor every
 shape a MET claim, a stagnant turn, a protocol flag or a DONE proposal can
 take. Six of those bounded decisions can instead be arbitrated by a
-structured-decision endpoint, opt-in in **Configuration → Jev decision
-arbiter** (URL, optional API key, timeout, close threshold; disabled by
-default).
+structured-decision endpoint, configured in **Configuration → Jev decision
+arbiter** (URL, optional API key, timeout, close threshold; on by default, and
+an empty URL keeps the legacy text heuristics).
 
 When enabled and the judge's `NEXT_ACTION` is a closure/stand-down candidate,
 the loop sends a compact evidence block (mandate, durable state, judge

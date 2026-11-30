@@ -287,7 +287,7 @@ guardian 检查；其他路径没有有效令牌时返回 `401`。
 
 ## BLOCKED 与 jev 决策
 
-启用 `enable_jev_decisions` 后，jev 会参与 DONE、对齐、继续/阻塞以及阻塞救援决策。
+`enable_jev_decisions` 默认开启；开启后，jev 会参与 DONE、对齐、继续/阻塞以及阻塞救援决策（URL 为空时回退文本启发式）。
 救援不设预算开关：每次 BLOCKED 都会交给 jev；jev 拒绝即终止，不存在无限重试。
 确定性证据（测试、文件、闸门、工作区变化）仍由本地规则裁决，不交给 LLM。
 

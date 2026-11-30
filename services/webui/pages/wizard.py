@@ -544,8 +544,8 @@ def _advanced_section() -> None:
                 _bind_input("codex_base_url", "Codex base URL (responses API)")
                 _bind_input("codex_api_key", "Codex API key", password=True)
 
-        # Structured decision service (jev): opt-in final arbiter for the
-        # textual judgment calls. Deterministic gates stay hard.
+        # Structured decision service (jev): final arbiter for the textual
+        # judgment calls (on by default). Deterministic gates stay hard.
         theme.group_label("Decision arbiter (jev)")
         with ui.row().classes("sop-row"):
             _bind_switch(

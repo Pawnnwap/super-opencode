@@ -163,12 +163,12 @@ class SupervisorConfig:
     codex_base_url: str = ""
     codex_api_key: str = ""
 
-    # Structured decision service (jev), opt-in. It arbitrates bounded
+    # Structured decision service (jev), on by default. It arbitrates bounded
     # supervisor choices whose only evidence is textual and ambiguous - the
     # closing decision first. Deterministic evidence (gate counts, file
     # existence, tests, protected paths, freshness) stays hard and is never
     # delegated. Empty URL or enable=False keeps the legacy heuristics.
-    enable_jev_decisions: bool = False
+    enable_jev_decisions: bool = True
     jev_decision_url: str = ""
     jev_decision_api_key: str = ""
     jev_decision_timeout: float = 20.0
