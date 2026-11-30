@@ -264,7 +264,8 @@ class LogPanel:
                 ),
             ).classes("text-xs text-[#8b949e]")
             with ui.scroll_area().classes("w-full flex-grow"):
-                ui.markdown(f"```\n{body}\n```")
+                with ui.column().classes("sop-markdown w-full"):
+                    ui.markdown(body)
             ui.button(i18n.t("Close"), on_click=dialog.close).props("flat")
         dialog.open()
 

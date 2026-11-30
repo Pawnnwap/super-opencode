@@ -303,6 +303,16 @@ def test_log_panel_uses_one_native_scroll_surface():
     assert "scrollTop" not in update_body
 
 
+def test_event_detail_renders_the_full_body_as_markdown():
+    from services.webui.components import log_panel
+
+    text = Path(log_panel.__file__).read_text(encoding="utf-8")
+    show_ref = text.split("    def _show_ref(self)")[1].split("\n    @staticmethod")[0]
+    assert 'ui.column().classes("sop-markdown w-full")' in show_ref
+    assert "ui.markdown(body)" in show_ref
+    assert "```" not in show_ref
+
+
 def test_live_screen_offers_the_workspace_folder_button():
     """Every run detail page must reveal its workspace in one click."""
     from services.webui.components import live_screen
