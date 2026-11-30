@@ -31,7 +31,9 @@ class SupervisorConfig:
     # leave off to keep the user's plugin environment. opencode 2.x removed
     # the flag - the builder warns and ignores it there.
     opencode_pure: bool = False
-    supervisor_model: str = "swift-1.5"
+    # Model ids are user configuration (settings store / wizard), not tree
+    # defaults: a model swap must never dirty the repo. Empty = unconfigured.
+    supervisor_model: str = ""
     supervisor_model_backup: str | None = None
     # Thinking/reasoning control for real runs ("" = model default).
     # supervisor_reasoning: passed to the supervisor's chat.completions calls
@@ -196,7 +198,7 @@ class SupervisorConfig:
         The judge and the agent each build one client per run, so a backup
         can only differ by model, not by endpoint. An identical model is a
         no-op fallback against the same host — exactly the config the failing
-        runs carried ("falling back" to deepseek-v4.1-flash from itself).
+        runs carried ("falling back" to a model from itself).
         """
         for primary_name, backup_name, label in (
             ("supervisor_model", "supervisor_model_backup", "supervisor"),

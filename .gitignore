@@ -246,9 +246,10 @@ experience.md
 # Trae IDE planning/plan docs: local-path-heavy scratch, not repo content
 .trae/
 
-# Capability-proxy runtime artifacts + one-off local probes/launchers
+# Capability-proxy runtime artifacts + one-off local probes/launchers.
+# The whole dedicated codex home is machine-local state (model id, provider
+# ports, installed hooks), so a model swap never dirties the repo.
 /.codex_home_soprun/*
-!/.codex_home_soprun/config.toml
 codex_capability_cache.json
 codex_capability_cache.json.*
 hownow_cache.json

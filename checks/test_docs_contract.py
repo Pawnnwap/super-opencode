@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -38,7 +40,10 @@ def test_docs_state_archive_retention_and_rule_gate_limit():
 
 
 def test_codex_home_comment_does_not_deny_configured_mcp_servers():
-    config = _text(".codex_home_soprun/config.toml")
+    path = ROOT / ".codex_home_soprun" / "config.toml"
+    if not path.exists():
+        pytest.skip("machine-local codex home config is untracked and absent")
+    config = path.read_text(encoding="utf-8-sig")
     assert "no MCP servers" not in config
     assert "[mcp_servers.web_tools]" in config
 

@@ -77,7 +77,7 @@ def _validated_model(exe: str, model: str, cwd: str) -> str:
     """``provider/model`` the CLI accepts, or "" to let its default apply.
 
     opencode 2.x rejects a bare model name outright ("Invalid model
-    reference"), so a persisted ``swift-1.5`` must be qualified or dropped.
+    reference"), so an unqualified persisted model id must be qualified or dropped.
     """
     resolved, note = catalog.resolve_model(exe, model, cwd)
     if note:

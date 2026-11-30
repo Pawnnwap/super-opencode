@@ -66,15 +66,18 @@ DEFAULTS: dict = {
     "openai_key": "",
     "base_url": "",
     "workspace": "",
-    "supervisor_model": "swift-1.5",
-    "supervisor_model_backup": "swift-1.5",
+    # Model ids are user configuration, persisted in the settings store the
+    # wizard writes - never baked into the tree, so a model swap is a config
+    # edit and never a repo change. Empty means "not configured yet".
+    "supervisor_model": "",
+    "supervisor_model_backup": "",
     "supervisor_reasoning": "",
     "agent_reasoning": "",
     "engine": "opencode",
     "codex_base_url": "",
     "codex_api_key": "",
-    "opencode_model": "swift-1.5",
-    "opencode_model_backup": "swift-1.5",
+    "opencode_model": "",
+    "opencode_model_backup": "",
     "opencode_executable": "",
     "max_retries": 3,
     "context_threshold": 60,

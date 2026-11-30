@@ -1230,7 +1230,7 @@ def _suggest_whitelist_paths(
         protocol_text,
         api_key=str(app_state.get("openai_key") or ""),
         base_url=str(app_state.get("base_url") or ""),
-        model=str(app_state.get("supervisor_model") or "swift-1.5"),
+        model=str(app_state.get("supervisor_model") or ""),
         existing=existing,
         on_progress=on_stream,
         on_phase=on_phase,
@@ -1287,7 +1287,7 @@ def _suggest_ignore_patterns(
         on_progress(0, 0, 0)
     entries = _list_workspace_files(workspace, _IGNORE_SUGGEST_FILES)
     base_url = app_state.get("base_url") or ""
-    model = app_state.get("supervisor_model") or "swift-1.5"
+    model = app_state.get("supervisor_model") or ""
     client = make_stream_client(
         api_key=app_state.get("openai_key"),
         base_url=base_url or None,
@@ -1377,7 +1377,7 @@ def _connectivity_section() -> None:
                         ok, message = await nicegui_run.io_bound(
                             test_supervisor_connectivity,
                             app_state.get("openai_key"),
-                            app_state.get("supervisor_model") or "swift-1.5",
+                            app_state.get("supervisor_model") or "",
                             app_state.get("base_url") or None,
                         )
                         app_state.flags["supervisor_test_passed"] = ok
@@ -1720,7 +1720,7 @@ async def _refine(
         save_and_apply_settings()
         try:
             wizard = ProtocolWizard(
-                model=app_state.get("supervisor_model") or "swift-1.5",
+                model=app_state.get("supervisor_model") or "",
                 api_key=app_state.get("openai_key") or None,
                 base_url=app_state.get("base_url") or None,
             )

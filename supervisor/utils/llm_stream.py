@@ -108,7 +108,7 @@ class StreamedLLMHelper:
 
     def __init__(
         self,
-        model: str = "swift-1.5",
+        model: str = "",
         api_key: str | None = None,
         base_url: str | None = None,
     ):
