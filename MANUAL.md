@@ -28,7 +28,7 @@ No secrets belong in the repo. API keys live only in
 
 ```powershell
 .\start_suprun.ps1                      # proxy + worker + UI (delegates to Task Scheduler)
-.\start_suprun.ps1 -Upstream http://127.0.0.1:8111   # agent model endpoint (default)
+.\start_suprun.ps1 -Upstream http://192.168.18.65:80   # agent model endpoint (default)
 .\start_suprun.ps1 -Restart             # restart the UI only; jobs survive
 .\start_suprun.ps1 -ProxyOnly           # proxy only
 .\start_suprun.ps1 -AppOnly             # UI + job worker

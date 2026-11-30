@@ -18,12 +18,12 @@
 # -ProxyOnly / -AppOnly scope the run to a single piece (in-task calls).
 #
 # Examples:
-#   .\start_suprun.ps1                                  # defaults: upstream http://127.0.0.1:8111
-#   .\start_suprun.ps1 -Upstream http://192.168.18.65   # different model endpoint
+#   .\start_suprun.ps1                                  # defaults: upstream http://192.168.18.65:80
+#   .\start_suprun.ps1 -Upstream http://127.0.0.1:8080  # different model endpoint
 #   .\start_suprun.ps1 -Restart                         # relaunch the app only
-#   .\start_suprun.ps1 -ProxyOnly -Upstream http://127.0.0.1:8111
+#   .\start_suprun.ps1 -ProxyOnly -Upstream http://192.168.18.65:80
 param(
-  [string]$Upstream = 'http://127.0.0.1:8111',
+  [string]$Upstream = 'http://192.168.18.65:80',
   [int]$ProxyPort = 8321,
   [int]$AppPort = 8501,
   [switch]$Restart,

@@ -226,7 +226,7 @@ auto-fix helpers (autoflake, isort, autopep8, pyupgrade) for manual use.
 
 ```powershell
 .\start_suprun.ps1                # proxy (127.0.0.1:8321) + app (127.0.0.1:8501)
-.\start_suprun.ps1 -Upstream http://127.0.0.1:8111   # model endpoint (default)
+.\start_suprun.ps1 -Upstream http://192.168.18.65:80   # model endpoint (default)
 .\start_suprun.ps1 -Restart       # relaunch the app; -ProxyOnly / -AppOnly scope the run
 ```
 
