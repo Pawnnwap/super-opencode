@@ -19,7 +19,6 @@ def snap(**overrides) -> Snapshot:
         "app_http_ok": True,
         "app_process_alive": True,
         "app_lock_age": 2.0,
-        "proxy_ok": True,
         "worker_pid": 1234,
         "worker_alive": True,
         "worker_token": 1.0,
@@ -99,10 +98,6 @@ def test_healthy_probe_resets_strikes():
     state = GuardianState(app_http_failures=1)
     decide(snap(), state)
     assert state.app_http_failures == 0
-
-
-def test_proxy_down_restarts_proxy():
-    assert kinds(decide(snap(proxy_ok=False))) == ["restart_proxy"]
 
 
 def test_worker_dead_starts_worker():

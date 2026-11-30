@@ -60,24 +60,19 @@ def test_codex_upgrade_uses_argv_without_a_shell(tmp_path, monkeypatch):
     assert seen["kwargs"]["shell"] is False
 
 
-def test_launcher_validates_and_quotes_upstream():
+def test_launcher_runs_app_and_worker_without_the_proxy():
     source = (Path(__file__).resolve().parents[1] / "start_suprun.ps1").read_text(
         encoding="utf-8-sig",
     )
 
-    assert "function Test-HttpUrl" in source
-    assert "$env:SOP_UPSTREAM" in source
-    assert 'codex_compat_proxy.py {2} "{3}"' in source
-    assert "codex_compat_proxy.py {2} {3}" not in source
-
-
-def test_launcher_persists_scope_and_uses_scope_aware_readiness():
-    source = (Path(__file__).resolve().parents[1] / "start_suprun.ps1").read_text(
-        encoding="utf-8-sig",
-    )
-
-    assert "proxy_only =" in source
-    assert "app_only =" in source
-    assert "$needProxy" in source
-    assert "$needApp" in source
+    for gone in (
+        "Start-CapabilityProxy",
+        "ProxyOnly",
+        "ProxyPort",
+        "SOP_UPSTREAM",
+        "launch.pending",
+        "Test-HttpUrl",
+    ):
+        assert gone not in source
+    assert "@{ app = $AppPort }" in source
     assert "$needWorker" in source

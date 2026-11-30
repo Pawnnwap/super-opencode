@@ -202,14 +202,16 @@ pip install -r requirements.txt
 ## 运行应用程序
 
 ```powershell
-.\start_suprun.ps1                # 代理 (127.0.0.1:8321) + 应用 (127.0.0.1:8501)
-.\start_suprun.ps1 -Upstream http://127.0.0.1:8111   # 模型端点（默认值）
-.\start_suprun.ps1 -Restart       # 重启应用；-ProxyOnly / -AppOnly 只启动其中一部分
+.\start_suprun.ps1                # 工作进程 + 应用 (127.0.0.1:8501)
+.\start_suprun.ps1 -Restart       # 重启应用；-AppOnly 不启动工作进程
 ```
 
-`start_suprun.ps1` 是幂等的：已在监听的组件保持运行；若代理的实时上游与
-`-Upstream` 不一致会自动重启代理，保证参数生效。等效的手动方式：
+`start_suprun.ps1` 是幂等的：已在监听的组件保持运行。等效的手动方式：
 `python app.py`（应用在 `http://127.0.0.1:8501` 提供服务）。
+
+可选的能力协商代理（`codex_compat_proxy.py`）不属于服务栈：仅在端点拒收
+某些工具形状或 reasoning 档位时手动启动，
+例如 `python codex_compat_proxy.py 8321 http://HOST:PORT`。
 
 ### 本地 UI 登录
 
@@ -484,8 +486,8 @@ services/
                                     可行性面板、hownow 面板、忙碌指示器
     pages/                          wizard、run、harvest 页面
 
-codex_compat_proxy.py               面向 Codex CLI 的本地 OpenAI 兼容代理
-start_suprun.ps1                    幂等启动器（代理 + 应用 + 工作进程 + guardian）
+codex_compat_proxy.py               可选的能力协商代理（手动运行）
+start_suprun.ps1                    幂等启动器（应用 + 工作进程 + guardian）
 
 checks/                             集成与端到端检查脚本
 docs/                               研究笔记

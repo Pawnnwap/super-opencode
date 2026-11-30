@@ -66,11 +66,10 @@ def test_launcher_sentinels_use_exit_time_values():
     # Delayed expansion: %VAR% expands at parse (launch) time and would
     # record the wrong errorlevel/date for the sentinel.
     assert "!ERRORLEVEL!" in src and "%ERRORLEVEL%" not in src
-    assert src.count("exitcode=!ERRORLEVEL!") == 3  # proxy, app, worker
+    assert src.count("exitcode=!ERRORLEVEL!") == 2  # app, worker
     for name in (
         "supervisor_app.exitcode",
         "job_worker.exitcode",
-        "codex_compat_proxy.exitcode",
     ):
         assert name in src
 
@@ -145,6 +144,7 @@ def test_service_logs_live_in_the_dedicated_logs_directory():
         assert legacy not in src
     guardian = _read("services", "runtime", "guardian.py")
     assert 'LOG_DIR = ROOT / "logs"' in guardian
+    # The proxy module still ships as an optional manual tool.
     proxy = _read("codex_compat_proxy.py")
     assert 'ROOT / "logs" / "codex_compat_proxy.log"' in proxy
 

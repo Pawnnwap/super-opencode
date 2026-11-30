@@ -120,7 +120,7 @@ def test_ui_port_follows_ports_json_and_env(tmp_path, monkeypatch):
 
     store = tmp_path / ".job_store"
     store.mkdir()
-    (store / "ports.json").write_text('{"app": 8600, "proxy": 8321}', encoding="utf-8")
+    (store / "ports.json").write_text('{"app": 8600}', encoding="utf-8")
     assert resolve() == 8600
 
     monkeypatch.setenv("SOP_APP_PORT", "8700")

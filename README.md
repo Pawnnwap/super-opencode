@@ -225,15 +225,18 @@ auto-fix helpers (autoflake, isort, autopep8, pyupgrade) for manual use.
 ## Running the Application
 
 ```powershell
-.\start_suprun.ps1                # proxy (127.0.0.1:8321) + app (127.0.0.1:8501)
-.\start_suprun.ps1 -Upstream http://192.168.18.65:80   # model endpoint (default)
-.\start_suprun.ps1 -Restart       # relaunch the app; -ProxyOnly / -AppOnly scope the run
+.\start_suprun.ps1                # worker + app (127.0.0.1:8501)
+.\start_suprun.ps1 -Restart       # relaunch the app; -AppOnly leaves the worker alone
 ```
 
-`start_suprun.ps1` is idempotent: pieces already listening are left
-running, and a proxy whose live upstream differs from `-Upstream` is
-restarted so the parameter always wins. Equivalent manual start:
-`python app.py` (then the app serves `http://127.0.0.1:8501`).
+`start_suprun.ps1` is idempotent: pieces already listening are left running.
+Equivalent manual start: `python app.py` (then the app serves
+`http://127.0.0.1:8501`).
+
+An optional capability proxy (`codex_compat_proxy.py`) ships for endpoints
+that reject tool shapes or reasoning efforts; it is not part of the stack.
+Run it manually when needed:
+`python codex_compat_proxy.py 8321 http://HOST:PORT`.
 
 ### Local UI sign-in
 
@@ -697,8 +700,8 @@ services/
                                     feasibility panel, hownow panel, busy indicator
     pages/                          wizard, run, harvest pages
 
-codex_compat_proxy.py               Local OpenAI-compatible proxy for the Codex CLI
-start_suprun.ps1                    Idempotent launcher (proxy + app + worker + guardian)
+codex_compat_proxy.py               Optional capability-negotiating proxy (run manually)
+start_suprun.ps1                    Idempotent launcher (app + worker + guardian)
 
 checks/                             Integration and end-to-end check scripts
 docs/                               Research notes

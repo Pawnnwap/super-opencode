@@ -7,7 +7,7 @@ tree-kill are platform-specific.
 
 What it does, once per health interval (default 20 s):
 
-* app / capability proxy: TCP + ``/healthz`` probe (localhost, ~1 ms);
+* app: TCP + ``/healthz`` probe (localhost, ~1 ms);
 * job worker: lock freshness plus process identity (pid + creation token, so
   a recycled pid is never mistaken for the worker and never killed);
 * job queue (every ``--queue-interval``): PENDING work with free slots and an
@@ -49,7 +49,6 @@ HEARTBEAT = JOB_STORE / "guardian.heartbeat"
 QUEUE_STATE = JOB_STORE / "guardian_queue.state"
 
 APP_PORT = 8501
-PROXY_PORT = 8321
 YOUNG_WORKER_SEC = 300.0
 APP_REPAIR_BACKOFF_SEC = 120.0
 PIECE_REPAIR_BACKOFF_SEC = 30.0
@@ -70,7 +69,6 @@ class Snapshot:
     app_http_ok: bool
     app_process_alive: bool
     app_lock_age: float | None
-    proxy_ok: bool
     worker_pid: int | None
     worker_alive: bool
     worker_token: float | None
@@ -90,7 +88,7 @@ class GuardianState:
 
 @dataclass
 class Action:
-    kind: str  # start_stack | restart_app | restart_proxy | start_worker | restart_worker | note
+    kind: str  # start_stack | restart_app | start_worker | restart_worker | note
     detail: str = ""
     pid: int | None = None
     token: float | None = None
@@ -146,11 +144,6 @@ def plan(
             )
     else:
         state.app_http_failures = 0
-
-    # -- capability proxy ------------------------------------------------ #
-    if not snap.proxy_ok and cooled("proxy", PIECE_REPAIR_BACKOFF_SEC):
-        state.last_repair["proxy"] = now
-        actions.append(Action("restart_proxy", "proxy /healthz failed"))
 
     # -- job worker ------------------------------------------------------ #
     if not snap.worker_alive:
@@ -562,8 +555,6 @@ def probe(args, counts: tuple[int, int, int], lock_max_age: float) -> Snapshot:
     app_process_alive = pid_alive(app_pid if isinstance(app_pid, int) else None)
     app_lock_age = _mtime_age(JOB_STORE / "ui.lock")
 
-    proxy_ok = _http_ok(f"http://127.0.0.1:{args.proxy_port}/healthz")
-
     lock_path = JOB_STORE / "worker.lock"
     worker_lock_age = _mtime_age(lock_path)
     # Liveness is the touch cadence, not the stored pid (which survives a
@@ -582,7 +573,6 @@ def probe(args, counts: tuple[int, int, int], lock_max_age: float) -> Snapshot:
         app_http_ok=app_http_ok,
         app_process_alive=app_process_alive,
         app_lock_age=app_lock_age,
-        proxy_ok=proxy_ok,
         worker_pid=worker_pid,
         worker_alive=worker_alive,
         worker_token=process_token(worker_pid) if worker_alive else None,
@@ -635,11 +625,10 @@ def _load_ports() -> dict:
     """Effective ports written by start_suprun.ps1 (custom ports included)."""
     data = _read_json(JOB_STORE / "ports.json")
     ports: dict = {}
-    for key in ("app", "proxy"):
-        try:
-            ports[key] = int(data[key])
-        except (KeyError, TypeError, ValueError):
-            continue
+    try:
+        ports["app"] = int(data["app"])
+    except (KeyError, TypeError, ValueError):
+        pass
     return ports
 
 
@@ -664,10 +653,8 @@ def execute(action: Action) -> None:
         run_launcher([])
     elif action.kind == "restart_app":
         run_launcher(["-Restart", "-AppOnly"])
-    elif action.kind == "restart_proxy":
-        run_launcher(["-ProxyOnly"])
     elif action.kind == "start_worker":
-        run_launcher(["-AppOnly"])
+        run_launcher([])
     elif action.kind == "restart_worker":
         # Defense in depth: the plan saw no RUNNING jobs, but a claim may
         # have raced the decision. Never ask for a stop while work is in flight.
@@ -786,16 +773,9 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=f"default: .job_store/ports.json, else {APP_PORT}",
     )
-    parser.add_argument(
-        "--proxy-port",
-        type=int,
-        default=None,
-        help=f"default: .job_store/ports.json, else {PROXY_PORT}",
-    )
     args = parser.parse_args(argv)
     ports = _load_ports()
     args.app_port = args.app_port or ports.get("app") or APP_PORT
-    args.proxy_port = args.proxy_port or ports.get("proxy") or PROXY_PORT
     return backstop(args) if args.once else run_guardian(args)
 
 

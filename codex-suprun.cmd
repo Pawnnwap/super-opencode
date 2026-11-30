@@ -1,6 +1,6 @@
 @echo off
 rem Codex launcher for super-opencode supervised runs: dedicated CODEX_HOME
-rem (clean tool surface) + the local Responses-compat proxy as model provider.
+rem (clean tool surface) and the model endpoint its config.toml names (direct).
 rem --dangerously-bypass-hook-trust suppresses interactive trust for the
 rem repository-vetted run-side edit gate. It does not change approval_policy;
 rem the dedicated config explicitly selects never approvals and full access.

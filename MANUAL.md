@@ -27,11 +27,9 @@ No secrets belong in the repo. API keys live only in
 ## 3. Start, restart, stop
 
 ```powershell
-.\start_suprun.ps1                      # proxy + worker + UI (delegates to Task Scheduler)
-.\start_suprun.ps1 -Upstream http://192.168.18.65:80   # agent model endpoint (default)
+.\start_suprun.ps1                      # worker + UI (delegates to Task Scheduler)
 .\start_suprun.ps1 -Restart             # restart the UI only; jobs survive
-.\start_suprun.ps1 -ProxyOnly           # proxy only
-.\start_suprun.ps1 -AppOnly             # UI + job worker
+.\start_suprun.ps1 -AppOnly             # start the UI, leave the worker alone
 ```
 
 The launcher is idempotent and **must own the services via Task Scheduler** —
@@ -43,15 +41,16 @@ never start them from an interactive shell long-term. It registers:
 | `soprun_guardian` | one long-lived `pythonw` guardian (no console) |
 | `soprun_guardian_backstop` | every 15 min: restart the guardian if its heartbeat is stale |
 
-UI: <http://127.0.0.1:8501>. Proxy: `127.0.0.1:8321` (local-only).
+UI: <http://127.0.0.1:8501>.
 For the first browser sign-in, append `?token=<contents-of-.job_store\\ui.token>`
 to the UI URL; the app then sets an HttpOnly session cookie. `/healthz` remains
 public for the guardian.
 
-The proxy is fully configurable: `-ProxyPort`, `-AppPort`, and `-Upstream` (or
-`SOP_UPSTREAM`) — nothing is pinned in code; the effective ports are written to
-`.job_store\ports.json` for the guardian, and the dedicated codex home's
-`base_url` is kept in sync.
+The optional capability proxy (`codex_compat_proxy.py`) is not part of the
+stack; run it manually for endpoints that reject tool shapes or reasoning
+efforts: `python codex_compat_proxy.py 8321 http://HOST:PORT`. Ports are never
+pinned in code; the effective app port is written to `.job_store\ports.json`
+for the guardian.
 
 ## 4. Configure
 
@@ -111,7 +110,7 @@ Files super-opencode reads/writes in a workspace (all protected from agent edits
 
 The guardian is one quiet `pythonw` process (default 20 s health / 180 s queue):
 
-- probes app and proxy `/healthz`, the worker lock, and queue claim progress;
+- probes the app `/healthz`, the worker lock, and queue claim progress;
 - repairs via the launcher; an app that is still booting is left alone;
 - **never kills a worker with RUNNING jobs**; kills only a wedged idle worker
   (identity-checked) or a claim-stalled idle worker;
@@ -134,10 +133,10 @@ venv\Scripts\python.exe -m pytest checks -q
 - **Never kill the worker while jobs are RUNNING** (check job `state` in
   `.job_store\*.json` first). Kill only an idle, wedged worker.
 - Read the contract files above before editing a workspace; they are protected.
-- The guardian already repairs dead app/proxy/worker and stalls — check
+- The guardian already repairs a dead app/worker and queue stalls — check
   `guardian.log` before intervening.
-- Ports/upstream: read `.job_store\ports.json`; override with CLI/env, never
-  hard-code them. The proxy binds `127.0.0.1` by design.
+- Ports: read `.job_store\ports.json`; override with CLI/env, never
+  hard-code them. The optional proxy binds `127.0.0.1` by design.
 - Verify changes with the checks above; keep secrets out of the repo and commit
   diff.
 

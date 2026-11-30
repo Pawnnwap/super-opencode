@@ -1,33 +1,31 @@
 # One-click start of the super-opencode service stack:
-#   capability proxy (127.0.0.1:<ProxyPort> -> -Upstream) + NiceGUI app (127.0.0.1:<AppPort>).
+#   job worker + NiceGUI app (127.0.0.1:<AppPort>).
 #
 # OWNERSHIP RULE - the reason this script looks the way it does: processes
 # started from an agent/shell session are harvested when that session ends
-# (2026-11-08 19:18:45: app, proxy, worker AND the self-heal watcher all died
-# in one second because every one of them was a session descendant). Only the
-# Task Scheduler may own the service processes. So a session invocation of
-# this script never starts anything itself - it records what was asked for
-# and triggers the task-owned action (soprun_detached_launch), then waits
-# for readiness. The task action runs this script with -Detached, and only
-# that path spawns processes.
+# (2026-11-08 19:18:45: app, worker AND the self-heal watcher all died in one
+# second because every one of them was a session descendant). Only the Task
+# Scheduler may own the service processes. So a session invocation of this
+# script never starts anything itself - it triggers the task-owned action
+# (soprun_detached_launch), then waits for readiness. The task action runs
+# this script with -Detached, and only that path spawns processes.
 #
-# Idempotent: pieces already listening are left running. The proxy is the one
-# exception - when its live upstream differs from -Upstream it is restarted,
-# so the parameter always wins. -Restart relaunches the app even when the
-# port is up (the kill may run anywhere; only the START must be task-owned).
-# -ProxyOnly / -AppOnly scope the run to a single piece (in-task calls).
+# Idempotent: pieces already listening are left running. -Restart relaunches
+# the app even when the port is up (the kill may run anywhere; only the START
+# must be task-owned). -AppOnly leaves the worker untouched.
+#
+# The capability proxy (codex_compat_proxy.py) is NOT part of the stack: it
+# is an optional adapter run manually for endpoints that reject tool shapes
+# or reasoning efforts, e.g.
+#   python codex_compat_proxy.py 8321 http://HOST:PORT
 #
 # Examples:
-#   .\start_suprun.ps1                                  # defaults: upstream http://192.168.18.65:80
-#   .\start_suprun.ps1 -Upstream http://127.0.0.1:8080  # different model endpoint
-#   .\start_suprun.ps1 -Restart                         # relaunch the app only
-#   .\start_suprun.ps1 -ProxyOnly -Upstream http://192.168.18.65:80
+#   .\start_suprun.ps1              # worker + app
+#   .\start_suprun.ps1 -Restart     # relaunch the app only
+#   .\start_suprun.ps1 -AppOnly     # start the app, leave the worker alone
 param(
-  [string]$Upstream = 'http://192.168.18.65:80',
-  [int]$ProxyPort = 8321,
   [int]$AppPort = 8501,
   [switch]$Restart,
-  [switch]$ProxyOnly,
   [switch]$AppOnly,
   [int]$ReadyTimeoutSec = 600,
   [switch]$Detached
@@ -39,69 +37,17 @@ $logs = Join-Path $root 'logs'
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
 
-function Test-HttpUrl([string]$Value) {
-  if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
-  if ($Value -match '[&|<>^`]') { return $false }
-  $uri = $null
-  if (-not [Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri)) { return $false }
-  return ($uri.Scheme -in @('http', 'https') -and [bool]$uri.Host -and -not $uri.UserInfo)
-}
-
-$upstream = $Upstream.TrimEnd('/')
-$pendingData = $null
-$pending = Join-Path $root '.job_store\launch.pending'
-if (Test-Path $pending) {
-  try { $pendingData = Get-Content $pending -Raw | ConvertFrom-Json } catch {}
-}
-if (-not $PSBoundParameters.ContainsKey('Upstream')) {
-  $envUpstream = $env:SOP_UPSTREAM
-  if ($envUpstream) {
-    $upstream = $envUpstream.TrimEnd('/')
-  } elseif ($pendingData -and $pendingData.upstream) {
-    # Task-owned runs have no command line to carry -Upstream; the delegated
-    # caller records its request here (plain name: the job store globs *.json).
-    $upstream = $pendingData.upstream.TrimEnd('/')
-  }
-}
-if ($Detached -and $pendingData) {
-  if (-not $PSBoundParameters.ContainsKey('ProxyOnly') -and $pendingData.proxy_only) {
-    $ProxyOnly = [bool]$pendingData.proxy_only
-  }
-  if (-not $PSBoundParameters.ContainsKey('AppOnly') -and $pendingData.app_only) {
-    $AppOnly = [bool]$pendingData.app_only
-  }
-}
-if (-not (Test-HttpUrl $upstream)) {
-  throw "Invalid -Upstream URL: $upstream"
-}
-
 function Test-PortListening([int]$Port) {
   [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
 }
 
 function Write-PortsFile {
-  # The guardian reads this instead of hard-coding 8501/8321, so a custom
-  # -AppPort / -ProxyPort stays fully configurable end to end.
+  # The guardian reads this instead of hard-coding 8501, so a custom
+  # -AppPort stays fully configurable end to end.
   $store = Join-Path $root '.job_store'
   if (-not (Test-Path $store)) { New-Item -ItemType Directory -Path $store | Out-Null }
-  @{ app = $AppPort; proxy = $ProxyPort; upstream = $upstream } | ConvertTo-Json |
+  @{ app = $AppPort } | ConvertTo-Json |
     Set-Content (Join-Path $store 'ports.json') -Encoding utf8
-}
-
-function Sync-CodexHomeProxyPort {
-  # The dedicated codex home names the proxy base_url; keep it in step with
-  # -ProxyPort (written BOM-free so the TOML parser keeps working).
-  $cfg = Join-Path $root '.codex_home_soprun\config.toml'
-  if (-not (Test-Path $cfg)) { return }
-  $text = Get-Content $cfg -Raw
-  $updated = [regex]::Replace(
-    $text,
-    'base_url\s*=\s*"http://127\.0\.0\.1:\d+/v1"',
-    ('base_url = "http://127.0.0.1:{0}/v1"' -f $ProxyPort)
-  )
-  if ($updated -ne $text) {
-    [IO.File]::WriteAllText($cfg, $updated, (New-Object System.Text.UTF8Encoding($false)))
-  }
 }
 
 function Get-PortOwnerPid([int]$Port) {
@@ -227,54 +173,6 @@ function Stop-ServiceProcess([int]$Port) {
   Start-Sleep -Seconds 3
 }
 
-function Start-CapabilityProxy {
-  Sync-CodexHomeProxyPort
-  if (Test-PortListening $ProxyPort) {
-    $live = ''
-    try {
-      $live = [string](Invoke-RestMethod -Uri "http://127.0.0.1:$ProxyPort/healthz" -TimeoutSec 10).upstream
-      $live = $live.TrimEnd('/')
-    } catch {}
-    if ($live -eq $upstream) {
-      Write-Output "proxy : already running on $ProxyPort -> $live (skipped)"
-      return
-    }
-    $ownerPid = Get-PortOwnerPid $ProxyPort
-    Write-Output "proxy : upstream mismatch (running='$live' wanted='$upstream') - restarting listener pid=$ownerPid"
-    Stop-ListenerTree $ownerPid
-    Start-Sleep -Seconds 2
-  }
-  # Redirect INSIDE cmd (see Start-SupervisorApp) and make sure the inner
-  # command does not START with a quoted token: PowerShell wraps $inner in
-  # one more quote pair, and cmd /c strips the outer quotes - an inner
-  # command starting with a quoted path then loses its opening quote and
-  # cmd dies on the mangled line before any redirection happens.
-  # The trailing exit-code sentinel is the death recorder: a clean exit
-  # appends its code here, a hard kill (taskkill / job-object teardown)
-  # leaves the file absent - the one distinction stderr can no longer make.
-  # Delayed expansion (!VAR!) on purpose: cmd expands %VAR% once at parse
-  # time, which would record the LAUNCH-time errorlevel/date instead of the
-  # exit-time one. No launched path may contain "!" (none do).
-  $inner = 'cd /d "{0}" && "{1}" -u codex_compat_proxy.py {2} "{3}" > "{4}" 2> "{5}" & echo !DATE! !TIME! exitcode=!ERRORLEVEL!>> "{6}"' -f `
-    $root, $python, $ProxyPort, $upstream,
-    (Join-Path $logs 'codex_compat_proxy.out.log'), (Join-Path $logs 'codex_compat_proxy.err.log'),
-    (Join-Path $logs 'codex_compat_proxy.exitcode')
-  Start-Process -FilePath 'cmd.exe' `
-    -ArgumentList @('/v:on', '/c', $inner) `
-    -WorkingDirectory $root -WindowStyle Hidden
-  $deadline = (Get-Date).AddSeconds(30)
-  while ((Get-Date) -lt $deadline) {
-    Start-Sleep -Seconds 2
-    if (Test-PortListening $ProxyPort) {
-      Add-ServiceLedgerRecord (Get-PortOwnerPid $ProxyPort) 'proxy'
-      Write-Output "proxy : READY port=$ProxyPort upstream=$upstream"
-      return
-    }
-  }
-  Write-Output 'proxy : NOT READY after 30s - inspect logs\codex_compat_proxy.err.log'
-  exit 1
-}
-
 function Start-SupervisorApp {
   if (Test-PortListening $AppPort) {
     if (-not $Restart) {
@@ -299,9 +197,9 @@ function Start-SupervisorApp {
   # launcher itself runs with its stdout attached to a pipe, Start-Process
   # children can inherit that pipe write-end and whoever captures our
   # output (a pipeline) then hangs waiting for EOF forever.
-  # Exit-code sentinel: appended only when python exits on its own (see
-  # Start-CapabilityProxy) - its absence marks a hard kill. Delayed
-  # expansion so the recorded code/time are the EXIT ones, not launch-time.
+  # Exit-code sentinel: appended only when python exits on its own - its
+  # absence marks a hard kill. Delayed expansion so the recorded code/time
+  # are the EXIT ones, not launch-time.
   $inner = 'set PYTHONDONTWRITEBYTECODE=1&& cd /d "{0}" && "{1}" -u app.py > "{2}" 2> "{3}" & echo !DATE! !TIME! exitcode=!ERRORLEVEL!>> "{4}"' -f `
     $root, $python, (Join-Path $logs 'supervisor_app.out.log'), (Join-Path $logs 'supervisor_app.err.log'),
     (Join-Path $logs 'supervisor_app.exitcode')
@@ -361,9 +259,9 @@ function Start-JobWorker {
     $outLog = "$outLog.$stamp"
     $errLog = "$errLog.$stamp"
   }
-  # Exit-code sentinel: appended only when python exits on its own (see
-  # Start-CapabilityProxy) - its absence marks a hard kill. Delayed
-  # expansion so the recorded code/time are the EXIT ones, not launch-time.
+  # Exit-code sentinel: appended only when python exits on its own - its
+  # absence marks a hard kill. Delayed expansion so the recorded code/time
+  # are the EXIT ones, not launch-time.
   $inner = 'set SOP_JOB_WORKER=1&& cd /d "{0}" && "{1}" -u -m services.jobs.worker_service > "{2}" 2> "{3}" & echo !DATE! !TIME! exitcode=!ERRORLEVEL!>> "{4}"' -f `
     $root, $python, $outLog, $errLog,
     (Join-Path $logs 'job_worker.exitcode')
@@ -441,29 +339,24 @@ function Ensure-ScheduledTasks {
 function Invoke-DelegatedStart {
   # Runs in a session (agent tool call, human console). Spawning the service
   # from here would make the session its owner and the next session end its
-  # grave - so this only records the request and triggers the task-owned
-  # action. The kill side of -Restart is fine from anywhere: only process
-  # OWNERSHIP must stay with the Task Scheduler.
+  # grave - so this only triggers the task-owned action. The kill side of
+  # -Restart is fine from anywhere: only process OWNERSHIP must stay with
+  # the Task Scheduler.
   if ($Restart -and (Test-PortListening $AppPort)) {
     Stop-ServiceProcess $AppPort
   }
   Write-PortsFile
-  @{ upstream = $upstream; proxy_only = [bool]$ProxyOnly; app_only = [bool]$AppOnly } |
-    ConvertTo-Json | Set-Content (Join-Path $root '.job_store\launch.pending') -Encoding utf8
   Ensure-ScheduledTasks
   schtasks /Run /TN soprun_detached_launch 2>&1 | Out-Null  # an already-running instance is fine
   Write-Output 'start  : delegated to scheduled task soprun_detached_launch (session-immune ownership)'
   $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
-    $needProxy = -not $AppOnly
-    $needApp = -not $ProxyOnly
-    $needWorker = $needApp
-    $proxyReady = (Test-PortListening $ProxyPort)
+    $needWorker = -not $AppOnly
     $appReady = (Test-PortListening $AppPort)
     $workerReady = (Test-JobWorkerAlive)
-    if ((!$needProxy -or $proxyReady) -and (!$needApp -or $appReady) -and (!$needWorker -or $workerReady)) {
-      Write-Output "service: http://127.0.0.1:$AppPort  (proxy $ProxyPort -> $upstream)"
+    if ($appReady -and (!$needWorker -or $workerReady)) {
+      Write-Output "service: http://127.0.0.1:$AppPort"
       return
     }
   }
@@ -471,18 +364,11 @@ function Invoke-DelegatedStart {
   exit 1
 }
 
-if ($ProxyOnly -and $AppOnly) {
-  Write-Output 'pick at most one of -ProxyOnly / -AppOnly'
-  exit 2
-}
 if (-not $Detached) {
   Invoke-DelegatedStart
   exit 0
 }
-if (-not $AppOnly) { Start-CapabilityProxy }
-if (-not $ProxyOnly) {
-  Write-PortsFile
-  Start-JobWorker
-  Start-SupervisorApp
-}
-Write-Output "service: http://127.0.0.1:$AppPort  (proxy $ProxyPort -> $upstream)"
+Write-PortsFile
+if (-not $AppOnly) { Start-JobWorker }
+Start-SupervisorApp
+Write-Output "service: http://127.0.0.1:$AppPort"

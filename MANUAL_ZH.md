@@ -29,9 +29,8 @@ codex / pi 反复执行、评审、回收，并用硬性路径策略限制代理
 .\start_suprun.ps1
 ```
 
-它会做三件事：
+它会做两件事：
 
-- 启动本地能力代理（默认 `127.0.0.1:8321`，上游默认 `http://192.168.18.65:80`）；
 - 启动任务工作进程（job worker）；
 - 启动网页界面 `http://127.0.0.1:8501`。
 
@@ -46,14 +45,13 @@ codex / pi 反复执行、评审、回收，并用硬性路径策略限制代理
 常用启动参数：
 
 ```powershell
-.\start_suprun.ps1 -Upstream http://192.168.18.65:80   # 指定上游模型端点
 .\start_suprun.ps1 -Restart                          # 只重启界面（运行中的任务不受影响）
-.\start_suprun.ps1 -ProxyOnly                        # 只启动代理
-.\start_suprun.ps1 -AppOnly                          # 只启动界面 + 工作进程
+.\start_suprun.ps1 -AppOnly                          # 只启动界面，不动工作进程
 ```
 
-端口都可以改：`-AppPort`、`-ProxyPort`；代理上游可用 `-Upstream` 或环境变量
-`SOP_UPSTREAM` 指定。端口与上游没有写死在代码里。
+应用端口可用 `-AppPort` 调整，没有写死在代码里。可选的能力协商代理
+（`codex_compat_proxy.py`）不属于服务栈，仅在端点拒收某些工具形状或
+reasoning 档位时手动运行：`python codex_compat_proxy.py 8321 http://HOST:PORT`。
 
 ---
 
