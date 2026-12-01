@@ -75,6 +75,7 @@ class BaseRunner:
         on_transition: Callable[[PhaseTransition], None] | None = None,
         on_progress: Callable[[StepProgress], None] | None = None,
         run_id: str = "",
+        cancel_event: threading.Event | None = None,
     ):
         logger.debug(
             "__init__ raw inputs - opencode_model=%r (type=%s) opencode_executable=%r (type=%s) "
@@ -139,6 +140,7 @@ class BaseRunner:
         # thread even when a detached descendant still holds the stdout pipe
         # open (the OS tree-kill alone cannot close such an inherited handle).
         self._cancel_event = threading.Event()
+        self._job_cancel_event = cancel_event
         # Real cumulative context tokens from the engine's event stream
         # (0 until the stream reports them). Preferred over the chars/4
         # estimate when available.
@@ -171,7 +173,12 @@ class BaseRunner:
         return self.__archiver
 
     @classmethod
-    def from_config(cls, config, agent: str = "") -> BaseRunner:
+    def from_config(
+        cls,
+        config,
+        agent: str = "",
+        cancel_event: threading.Event | None = None,
+    ) -> BaseRunner:
         return cls(
             workspace=config.workspace,
             timeout=config.timeout,
@@ -184,6 +191,7 @@ class BaseRunner:
             archive_keep_last=getattr(config, "archive_keep_last", 5),
             archive_backend=getattr(config, "archive_backend", "git"),
             run_id=str(getattr(config, "run_id", "") or ""),
+            cancel_event=cancel_event,
         )
 
     # -- lifecycle ----------------------------------------------------- #
@@ -197,6 +205,11 @@ class BaseRunner:
     def cancel_event(self) -> threading.Event:
         """Set by :meth:`stop`; the engine stream exits promptly on it."""
         return self._cancel_event
+
+    @property
+    def job_cancel_event(self) -> threading.Event | None:
+        """Job-level cancellation shared by every phase runner."""
+        return self._job_cancel_event
 
     def stop(self) -> None:
         self._alive = False

@@ -119,6 +119,8 @@ class StoreJobClient:
                     return
                 state["state"] = "STOPPING" if worker_owns_claim else "CANCELLED"
                 state["heartbeat_at"] = time.time()
+                state["cancel_requested_at"] = time.time()
+                state["cancel_phase"] = "signalled" if worker_owns_claim else "complete"
 
             self.store.update_job_state(job_id, _transition)
         finally:

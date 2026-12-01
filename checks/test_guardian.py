@@ -76,6 +76,41 @@ def test_app_booting_is_left_alone():
     assert kinds(actions) == ["note"]
 
 
+def test_fresh_lock_requires_two_failed_port_probes_before_relaunch():
+    state = GuardianState()
+    failed = snap(
+        app_port_up=False,
+        app_http_ok=False,
+        app_process_alive=False,
+        app_lock_age=2.0,
+    )
+    assert kinds(decide(failed, state, now=1000.0)) == ["note"]
+    assert kinds(decide(failed, state, now=1020.0)) == ["start_stack"]
+
+
+def test_healthy_probe_resets_port_failure_strikes():
+    state = GuardianState(app_down_failures=1)
+    decide(snap(), state)
+    assert state.app_down_failures == 0
+
+
+def test_job_counts_count_stopping_once_and_ignore_summary_sidecars(tmp_path, monkeypatch):
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "run_stop.json").write_text(
+        '{"state":"STOPPING"}', encoding="utf-8"
+    )
+    (store / "run_stop.summary.json").write_text(
+        '{"state":"STOPPING","source_mtime_ns":1}', encoding="utf-8"
+    )
+    (store / "worker_settings.json").write_text(
+        '{"max_parallel_jobs":4}', encoding="utf-8"
+    )
+    monkeypatch.setattr(guardian, "JOB_STORE", store)
+
+    assert guardian.job_counts() == (0, 1, 4)
+
+
 def test_wedged_app_restarts():
     actions = decide(
         snap(

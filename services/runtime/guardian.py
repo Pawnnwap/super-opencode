@@ -82,6 +82,7 @@ class Snapshot:
 @dataclass
 class GuardianState:
     app_http_failures: int = 0
+    app_down_failures: int = 0
     last_repair: dict[str, float] = field(default_factory=dict)
     queue: dict = field(default_factory=dict)
 
@@ -112,6 +113,7 @@ def plan(
 
     # -- app ------------------------------------------------------------- #
     if not snap.app_port_up:
+        state.app_down_failures += 1
         if snap.app_process_alive and (
             snap.app_lock_age is None or snap.app_lock_age <= 60
         ):
@@ -127,6 +129,14 @@ def plan(
                         f"app process wedged (lock {snap.app_lock_age:.0f}s) - restarting",
                     ),
                 )
+        elif (
+            snap.app_lock_age is not None
+            and snap.app_lock_age <= 60
+            and state.app_down_failures < 2
+        ):
+            actions.append(
+                Action("note", "app port probe failed but ui.lock is fresh - rechecking")
+            )
         elif cooled("stack", APP_REPAIR_BACKOFF_SEC):
             state.last_repair["stack"] = now
             actions.append(
@@ -144,6 +154,7 @@ def plan(
             )
     else:
         state.app_http_failures = 0
+        state.app_down_failures = 0
 
     # -- job worker ------------------------------------------------------ #
     if not snap.worker_alive:
@@ -533,10 +544,12 @@ def job_counts() -> tuple[int, int, int]:
     )
     pending = running = 0
     for path in files:
+        if path.name.endswith(".summary.json"):
+            continue
         state = str(_read_json(path).get("state", "")).upper()
         if state == "PENDING":
             pending += 1
-        elif state == "RUNNING":
+        elif state in {"RUNNING", "STOPPING"}:
             running += 1
     settings = _read_json(JOB_STORE / "worker_settings.json")
     try:

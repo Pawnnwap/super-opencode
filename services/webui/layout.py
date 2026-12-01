@@ -12,6 +12,7 @@ import weakref
 from html import escape
 from pathlib import Path
 
+from nicegui import run as nicegui_run
 from nicegui import ui
 
 from services.jobs.job_states import (
@@ -251,7 +252,7 @@ def _has_active_jobs(job_manager) -> bool:
     return bool(active_jobs(job_manager, "run"))
 
 
-def render_shell(active: str, job_manager) -> None:
+async def render_shell(active: str, job_manager) -> None:
     """Left rail (brand, navigation, live counts) and the context top bar.
 
     Hierarchy in the chrome, in one sentence: the rail answers *where am I and
@@ -260,8 +261,13 @@ def render_shell(active: str, job_manager) -> None:
     a page name printed twice is a page name that means nothing.
     """
     tests_ok = app_state.tests_ok()
-    run_counts = _queue_counts(job_manager, "run")
-    harvest_counts = _queue_counts(job_manager, "harvest")
+    snapshot = await nicegui_run.io_bound(_store_snapshot, job_manager)
+    run_counts = _count_states(snapshot, "run")
+    harvest_counts = _count_states(snapshot, "harvest")
+    has_active = any(
+        row.get("state") in ACTIVE_JOB_STATES and row.get("type") == "run"
+        for row in snapshot.values()
+    )
 
     drawer = ui.left_drawer(value=True, fixed=True, top_corner=False).classes(
         "sop-drawer",
@@ -284,7 +290,7 @@ def render_shell(active: str, job_manager) -> None:
                 locked = (
                     key == "run"
                     and not tests_ok
-                    and not _has_active_jobs(job_manager)
+                    and not has_active
                 )
                 counts = {"run": run_counts, "harvest": harvest_counts}.get(key)
                 running, pending = counts if counts else (0, 0)

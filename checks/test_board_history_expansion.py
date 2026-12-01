@@ -16,6 +16,7 @@ refresh may write it back.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -239,15 +240,18 @@ def test_show_more_appends_one_page_without_rebuilding(monkeypatch):
     board._render_history(jobs, auto_open=False)
     clears = board.history_grid.clears
 
-    board.refresh_sync = lambda: board._render_history(jobs, auto_open=False)
-    board._show_more_history()
+    async def refresh():
+        board._render_history(jobs, auto_open=False)
+
+    board.refresh = refresh
+    asyncio.run(board._show_more_history())
     # Exactly the new page is appended: the existing cards are untouched, so
     # the operator's scroll position inside the panel survives.
     assert len(built) == 40, built[20:]
     assert board.history_grid.clears == clears
     assert "Showing 40 of 50" in board.history_count_label.text
 
-    board._show_more_history()
+    asyncio.run(board._show_more_history())
     assert len(built) == 50
     assert board.history_grid.clears == clears
     assert board.history_more_button.visible is False
@@ -260,9 +264,12 @@ def test_open_history_keeps_its_expanded_page_count(monkeypatch):
     board._render_card = lambda job: None
     jobs = [_job(f"run_{i:03d}") for i in range(60)]
     board._render_history(jobs, auto_open=True)
-    board.refresh_sync = lambda: None
-    board._show_more_history()
-    board._show_more_history()
+    async def refresh():
+        return None
+
+    board.refresh = refresh
+    asyncio.run(board._show_more_history())
+    asyncio.run(board._show_more_history())
     assert board._history_limit == 60
     # The 1.5 s tick re-renders with the same signature: limit unchanged.
     board._render_history(jobs, auto_open=True)

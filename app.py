@@ -295,10 +295,10 @@ def _open_job_folder(job_id: str):
 
 @ui.page("/")
 @ui.page("/wizard")
-def wizard_page() -> None:
+async def wizard_page() -> None:
     layout.apply_theme()
     job_manager = get_job_manager()
-    layout.render_shell("wizard", job_manager)
+    await layout.render_shell("wizard", job_manager)
     layout.render_startup_banner()
     from services.webui.pages import wizard
 
@@ -307,14 +307,14 @@ def wizard_page() -> None:
 
 @ui.page("/run")
 @ui.page("/run/{job_id}")
-def run_page(job_id: str = "") -> None:
+async def run_page(job_id: str = "") -> None:
     layout.apply_theme()
     job_manager = get_job_manager()
-    layout.render_shell("run", job_manager)
+    await layout.render_shell("run", job_manager)
     layout.render_startup_banner()
     from services.webui.pages import run
 
-    run.render(job_id=job_id)
+    await run.render(job_id=job_id)
 
 
 @ui.page("/harvest")
@@ -322,7 +322,7 @@ def run_page(job_id: str = "") -> None:
 async def harvest_page(job_id: str = "") -> None:
     layout.apply_theme()
     job_manager = get_job_manager()
-    layout.render_shell("harvest", job_manager)
+    await layout.render_shell("harvest", job_manager)
     layout.render_startup_banner()
     from services.webui.pages import harvest
 

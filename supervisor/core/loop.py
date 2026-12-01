@@ -198,7 +198,9 @@ class SupervisorLoop(BaseLoop):
         )
         protocol_text = read_protocol_text(self.config.protocol_path)
         try:
-            stage = OccamRazorStage(self.config, protocol_text)
+            stage = OccamRazorStage(
+                self.config, protocol_text, cancel_event=self._cancel_event
+            )
             yield from stage.run()
         except Exception as exc:
             logger.exception("Occam Razor stage crashed")
@@ -232,6 +234,7 @@ class SupervisorLoop(BaseLoop):
         plan_runner = create_runner(
             self.config,
             agent="plan",
+            cancel_event=self._cancel_event,
         )
 
         protocol_text = read_protocol_text(self.config.protocol_path)

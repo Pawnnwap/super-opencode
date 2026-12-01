@@ -8,6 +8,8 @@ pressure the loop stalled long enough for every browser websocket to die
 onto worker threads (nicegui.run.io_bound) and killed the uncapped
 whole-log parse per detail-page navigation.
 """
+import asyncio
+import time
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -20,10 +22,68 @@ def _read(*parts: str) -> str:
 def test_board_refresh_collects_on_a_worker_thread():
     board = _read("services", "webui", "components", "board.py")
     assert "async def refresh" in board
-    assert "await nicegui_run.io_bound(self._collect)" in board
-    # One-off paths (page load, delete) stay synchronous by design.
-    assert "def refresh_sync" in board
-    assert "self.refresh_sync()" in board
+    assert "nicegui_run.io_bound(self._collect)" in board
+    # No synchronous store walk remains in a board event handler.
+    assert "def refresh_sync" not in board
+    assert "async def _show_more_history" in board
+    assert "self.refresh_sync()" not in board
+
+
+def test_board_initialization_yields_to_the_event_loop():
+    from services.webui.components.board import JobBoard
+
+    async def scenario():
+        board = JobBoard.__new__(JobBoard)
+        board._collect_lock = asyncio.Lock()
+        rendered = []
+        board._render = lambda jobs, incomplete=0: rendered.append((jobs, incomplete))
+
+        def slow_collect():
+            time.sleep(0.2)
+            return [{"id": "run_slow", "status": {"state": "RUNNING"}}], 0
+
+        board._collect = slow_collect
+        ticks = 0
+
+        async def heartbeat():
+            nonlocal ticks
+            while not rendered:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        await asyncio.gather(board.initialize(), heartbeat())
+        assert ticks >= 5, "initial board collection blocked the event loop"
+        assert rendered[0][0][0]["id"] == "run_slow"
+
+    asyncio.run(scenario())
+
+
+def test_board_initialization_is_single_flight():
+    from services.webui.components.board import JobBoard
+
+    async def scenario():
+        board = JobBoard.__new__(JobBoard)
+        board._collect_lock = asyncio.Lock()
+        board._render = lambda *_args: None
+        calls = 0
+
+        def slow_collect():
+            nonlocal calls
+            calls += 1
+            time.sleep(0.1)
+            return [], 0
+
+        board._collect = slow_collect
+        await asyncio.gather(board.initialize(), board.initialize())
+        assert calls == 1
+
+    asyncio.run(scenario())
+
+
+def test_shell_snapshot_is_collected_off_the_event_loop():
+    layout = _read("services", "webui", "layout.py")
+    assert "async def render_shell" in layout
+    assert "await nicegui_run.io_bound(_store_snapshot" in layout
 
 
 def test_detail_tick_fetches_off_the_loop():
@@ -168,7 +228,7 @@ def test_state_cache_skips_reparsing_unchanged_files(tmp_path):
         assert parses["n"] == 0, f"re-parsed {parses['n']} unchanged files"
         store.save_job_state("run_005", {"state": "FAILED", "updated_at": 99})
         store.get_job_state_cached("run_005", cache)
-        assert parses["n"] == 1, "a rewritten summary must be re-read"
+        assert parses["n"] == 0, "rewritten state should use its compact sidecar"
         assert cache["run_005"][1]["state"] == "FAILED"
     finally:
         # pylint: disable-next=protected-access

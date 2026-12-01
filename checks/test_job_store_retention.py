@@ -137,3 +137,91 @@ def test_enqueue_triggers_prune(tmp_path, monkeypatch):
     # may still be there too.
     assert len(remaining_payloads) <= 4
     assert all(manager.store.get_job_state(j) is not None for j in manager.store.list_jobs())
+
+
+def test_cached_reads_use_compact_summary_sidecar(tmp_path, monkeypatch):
+    store = JobStateStore(str(tmp_path))
+    store.save_job_state(
+        "run_summary",
+        {
+            "type": "run",
+            "state": "SUCCESS",
+            "report": "x" * 100_000,
+            "config": {"workspace": str(tmp_path), "secret_blob": "y" * 100_000},
+        },
+    )
+    real_read = store._read_state_file
+
+    def reject_primary(path):
+        if path.name == "run_summary.json":
+            raise AssertionError("cached board read parsed the full state file")
+        return real_read(path)
+
+    monkeypatch.setattr(store, "_read_state_file", reject_primary)
+    row = store.get_job_state_cached("run_summary", {})
+
+    assert row["state"] == "SUCCESS"
+    assert "report" not in row
+    assert row["config"] == {"workspace": str(tmp_path)}
+    assert [jid for jid in store.list_jobs() if jid == "run_summary"] == ["run_summary"]
+
+
+def test_stale_summary_sidecar_falls_back_to_full_state(tmp_path):
+    store = JobStateStore(str(tmp_path))
+    store.save_job_state("run_stale", {"state": "RUNNING", "report": "full"})
+    summary_path = tmp_path / "run_stale.summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["source_mtime_ns"] = 0
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+    row = store.get_job_state_cached("run_stale", {})
+
+    assert row["report"] == "full"
+
+
+def test_incremental_retention_is_bounded_and_eventually_complete(tmp_path):
+    manager = JobManager(
+        str(tmp_path / ".job_store"), max_parallel_jobs=2, max_stored_jobs=5,
+    )
+    _seed(manager.store, 8)
+
+    pruned = []
+    for _ in range(10):
+        pruned.extend(manager.prune_stored_jobs(max_files=3))
+
+    assert len(pruned) == 3
+    assert len(set(pruned)) == 3
+
+
+def test_retention_yields_immediately_when_cancel_is_pending(tmp_path, monkeypatch):
+    manager = JobManager(
+        str(tmp_path / ".job_store"), max_parallel_jobs=2, max_stored_jobs=1,
+    )
+    _seed(manager.store, 4)
+    reads = []
+    real_read = manager.store.get_job_state
+
+    def counting_read(job_id):
+        reads.append(job_id)
+        return real_read(job_id)
+
+    monkeypatch.setattr(manager.store, "get_job_state", counting_read)
+
+    assert manager.prune_stored_jobs(cancel_pending=lambda: True) == []
+    assert reads == []
+
+
+def test_retention_rechecks_state_before_dropping_cached_payloads(tmp_path):
+    manager = JobManager(
+        str(tmp_path / ".job_store"), max_parallel_jobs=2, max_stored_jobs=1,
+    )
+    _seed(manager.store, 3)
+    manager.prune_stored_jobs()
+    job_id = "run_000"
+    manager.store.save_job_state(job_id, {"state": "RUNNING", "updated_at": 1})
+    manager.store.append_log(job_id, {"level": "info", "msg": "live"})
+
+    manager._retention_cursor = 1
+    manager.prune_stored_jobs(max_files=1)
+
+    assert manager.store._get_logs_path(job_id).exists()

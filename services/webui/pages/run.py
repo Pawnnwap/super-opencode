@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from nicegui import run as nicegui_run
 from nicegui import ui
 
 from services.webui import i18n, theme
@@ -253,7 +254,7 @@ def _has_running_job() -> bool:
     return bool(active_jobs(get_job_manager()))
 
 
-def render(job_id: str = "") -> None:
+async def render(job_id: str = "") -> None:
     manager = get_job_manager()
     if job_id:
         # Viewing an existing job must never depend on the CURRENT workspace
@@ -286,7 +287,7 @@ def render(job_id: str = "") -> None:
     # One source of truth (preflight) instead of a hand-rolled flag: the old
     # `locked = not tests_ok()` ignored a missing protocol entirely, so the
     # button stayed bright and the job failed on the worker side.
-    has_running = _has_running_job()
+    has_running = await nicegui_run.io_bound(_has_running_job)
     proto_ok = _has_protocol(workspace)
     blocked = hard_blockers(workspace, forgive_probes=has_running)
     locked = bool(blocked)

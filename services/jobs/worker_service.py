@@ -52,6 +52,7 @@ _POLL_SECONDS = 1.0
 _PULSE_SECONDS = 1.0
 _STALL_DUMP_SECONDS = 15.0
 _SHUTDOWN_DRAIN_SECONDS = 30.0
+_CANCEL_ESCALATION_SECONDS = 10.0
 _WORKER_LOCK: FileLock | None = None
 # How often the daemon compares its imported code with the tree on disk.
 # Content hashing ~1.3 MB is milliseconds; a deployment must not wait for a
@@ -73,7 +74,7 @@ def _read_settings(store_dir: Path) -> dict:
 
 
 def _running_job_count(store_dir: Path) -> int:
-    """RUNNING records in the store (the pulse thread's stop guard)."""
+    """Active records in the store (the pulse thread's stop guard)."""
     count = 0
     try:
         for path in store_dir.glob("*.json"):
@@ -83,7 +84,8 @@ def _running_job_count(store_dir: Path) -> int:
                 continue
             if (
                 isinstance(data, dict)
-                and str(data.get("state", "")).upper() == "RUNNING"
+                and not path.name.endswith(".summary.json")
+                and str(data.get("state", "")).upper() in {"RUNNING", "STOPPING"}
             ):
                 count += 1
     except OSError:
@@ -225,7 +227,7 @@ def _last_activity(store, job_id: str) -> str:
 
 
 def _mark_orphans(manager: JobManager) -> list[str]:
-    """Flag RUNNING records as abandoned at daemon start.
+    """Flag active records as abandoned or cancelled at daemon start.
 
     PENDING records are queued work, not orphans: a job enqueued while the
     daemon was down (or held during an in-place re-exec) must be claimed by
@@ -238,11 +240,14 @@ def _mark_orphans(manager: JobManager) -> list[str]:
     flagged: list[str] = []
     for job_id in manager.store.list_jobs():
         state = manager.store.get_job_state(job_id) or {}
-        if state.get("state") == "RUNNING":
+        if state.get("state") in {"RUNNING", "STOPPING"}:
             last = _last_activity(manager.store, job_id)
-            state["state"] = "ABANDONED"
+            stopping = state.get("state") == "STOPPING"
+            state["state"] = "CANCELLED" if stopping else "ABANDONED"
             state["abandon_reason"] = (
-                "worker daemon restarted while this job was active"
+                "worker daemon restarted during cancellation"
+                if stopping
+                else "worker daemon restarted while this job was active"
             )
             state["abandoned_at"] = time.time()
             if last:
@@ -253,7 +258,7 @@ def _mark_orphans(manager: JobManager) -> list[str]:
                 {
                     "level": "warn",
                     "msg": "Worker daemon restarted while this job was active - "
-                    "marked ABANDONED at stage: "
+                    f"marked {state['state']} at stage: "
                     + (last or "(no recent activity)")
                     + " (re-enqueue via the board or "
                     "SUPERVISOR_REPLAY_JOB=<job_id>).",
@@ -268,15 +273,14 @@ def _terminate_orphans(manager: JobManager) -> None:
 
     for job_id in manager.store.list_jobs():
         state = manager.store.get_job_state(job_id) or {}
-        if state.get("state") != "RUNNING":
-            continue
-        config = state.get("config") or {}
-        run_id = str(config.get("run_id") or job_id)
-        terminate_orphaned_run(
-            run_id,
-            directory=manager.store.store_dir,
-            reason=f"worker recovery for {job_id}",
-        )
+        if state.get("state") in {"RUNNING", "STOPPING"}:
+            config = state.get("config") or {}
+            run_id = str(config.get("run_id") or job_id)
+            terminate_orphaned_run(
+                run_id,
+                directory=manager.store.store_dir,
+                reason=f"worker recovery for {job_id}",
+            )
 
 
 def _recover_orphans(manager: JobManager) -> list[str]:
@@ -298,6 +302,45 @@ def _begin_shutdown(
     for job_id in job_ids:
         manager.cancel_job(job_id)
     return (time.time() if now is None else now) + _SHUTDOWN_DRAIN_SECONDS
+
+
+def _cancel_pending(manager: JobManager) -> bool:
+    """Maintenance yields to both local and cross-process cancellation."""
+    with manager._lock:
+        if any(entry["stop_event"].is_set() for entry in manager._active_jobs.values()):
+            return True
+    return any(manager.store.store_dir.glob("*.cancel"))
+
+
+def escalate_overdue_cancel(manager: JobManager, job_id: str) -> bool:
+    """Force owned-process cleanup when cooperative cancellation misses its budget."""
+    state = manager.store.get_job_state(job_id) or {}
+    if state.get("state") != "STOPPING":
+        return False
+    if state.get("cancel_phase") == "terminating":
+        return False
+    try:
+        requested_at = float(state.get("cancel_requested_at") or 0.0)
+    except (TypeError, ValueError):
+        requested_at = 0.0
+    if not requested_at or time.time() - requested_at < _CANCEL_ESCALATION_SECONDS:
+        return False
+    with manager._lock:
+        entry = manager._active_jobs.get(job_id)
+        if entry is None or not entry["stop_event"].is_set():
+            return False
+
+    def _mark_terminating(current):
+        if current.get("state") == "STOPPING":
+            current["cancel_phase"] = "terminating"
+            current["heartbeat_at"] = time.time()
+
+    manager.store.update_job_state(job_id, _mark_terminating)
+    logger.warning("cancellation overdue for %s - terminating owned process tree", job_id)
+    from supervisor.runtime.process_control import terminate_run
+
+    terminate_run(job_id, reason="cancellation escalation")
+    return True
 
 
 def _claim_pending(
@@ -379,7 +422,7 @@ def main() -> int:
         if sig is not None and threading.current_thread() is threading.main_thread():
             signal.signal(sig, _request_shutdown)
 
-    # Only RUNNING records are orphans; PENDING jobs are queued work and are
+    # Only active records are orphans; PENDING jobs are queued work and are
     # claimed by this daemon, including after an in-place re-exec. Intentional
     # re-exec happens only when no job is live, so normal startup performs
     # ownership-gated orphan termination first.
@@ -489,6 +532,8 @@ def main() -> int:
                         job_id
                     ) and manager.cancel_if_live(job_id):
                         logger.info("honoured cancel request for %s", job_id)
+                    elif manager.cancel_sentinel_exists(job_id):
+                        escalate_overdue_cancel(manager, job_id)
                     continue
                 state = manager.store.get_job_state_cached(job_id, state_cache) or {}
                 st = state.get("state")
@@ -515,7 +560,10 @@ def main() -> int:
             if now - last_prune >= _PRUNE_SECONDS:
                 pulse.note("prune")
                 last_prune = now
-                manager.prune_stored_jobs()
+                manager.prune_stored_jobs(
+                    max_files=32,
+                    cancel_pending=lambda: _cancel_pending(manager),
+                )
         except Exception:
             logger.exception("worker daemon poll cycle failed")
 

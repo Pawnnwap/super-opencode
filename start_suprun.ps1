@@ -35,7 +35,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $python = Join-Path $root 'venv\Scripts\python.exe'
 $logs = Join-Path $root 'logs'
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
-$stamp = Get-Date -Format 'yyyyMMdd_HHmm'
+$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 
 function Test-PortListening([int]$Port) {
   [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)

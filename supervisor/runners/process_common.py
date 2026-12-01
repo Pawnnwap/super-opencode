@@ -51,10 +51,25 @@ def _runner_run_id(runner) -> str:
     return run_id
 
 
+class _CancelSignal:
+    """Combined local cleanup and job-level cancellation probe."""
+
+    def __init__(self, runner):
+        self.runner = runner
+
+    def is_set(self) -> bool:
+        if self.runner.cancel_event.is_set():
+            return True
+        job_event = getattr(self.runner, "job_cancel_event", None)
+        return bool(job_event is not None and job_event.is_set())
+
+
 def _cancel_event(runner):
-    """The runner's cancel Event, or None for test doubles without one."""
+    """The runner's combined cancel signal, or None for bare test doubles."""
     event = getattr(runner, "cancel_event", None)
-    return event if callable(getattr(event, "is_set", None)) else None
+    if not callable(getattr(event, "is_set", None)):
+        return None
+    return _CancelSignal(runner)
 
 
 def _cancel_requested(runner) -> bool:

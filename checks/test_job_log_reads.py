@@ -96,7 +96,7 @@ def test_list_widgets_use_the_logs_free_path():
         # Explanatory comments deliberately name the old call; check code only.
         return "\n".join(l for l in body.splitlines() if not l.strip().startswith("#"))
 
-    collect = code_of(board, "def _collect")
+    collect = code_of(board, "def _collect(self)")
     switcher = code_of(screen, "def _render_switcher")
     assert "get_job_summary" in collect and "get_job_status" not in collect
     # The switcher now reads the shell's shared summary snapshot instead of

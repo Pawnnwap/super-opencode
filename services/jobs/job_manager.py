@@ -3,6 +3,7 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -176,6 +177,8 @@ class JobManager:
         # jobs' log payloads (.logs/.full) are pruned on enqueue; their
         # state json summaries stay for the board history.
         self._max_stored = max(0, int(max_stored_jobs))
+        self._retention_cursor = 0
+        self._retention_terminal: dict[str, float] = {}
 
     def set_max_parallel_jobs(self, value: int) -> None:
         with self._cond:
@@ -190,25 +193,67 @@ class JobManager:
         with self._cond:
             return max(0, self._max_parallel - self._running_count)
 
-    def prune_stored_jobs(self) -> list[str]:
-        """Drop log payloads of the oldest terminal jobs past the cap.
+    def prune_stored_jobs(
+        self,
+        *,
+        max_files: int | None = None,
+        cancel_pending: Callable[[], bool] | None = None,
+    ) -> list[str]:
+        """Prune oldest terminal payloads, scanning a bounded batch when requested.
 
-        The store grew past 100 MB / ~100 jobs with no cap and nothing
-        called delete_job; summaries (json) are kept so history cards still
-        render. Active jobs are never touched.
+        The cursor makes partial scans progressive without rescanning the same
+        old records forever. Cancellation always wins over maintenance.
         """
         if self._max_stored <= 0:
             return []
-        terminal: list[tuple[float, str]] = []
-        for jid in self.store.list_jobs():
-            state = self.store.get_job_state(jid) or {}
+        job_ids = self.store.list_jobs()
+        if not job_ids:
+            self._retention_cursor = 0
+            self._retention_terminal.clear()
+            return []
+        start = self._retention_cursor % len(job_ids)
+        ordered = job_ids[start:] + job_ids[:start]
+        limit = len(ordered) if max_files is None else max(0, int(max_files))
+        scanned = ordered[:limit]
+        cancelled = False
+        for job_id in scanned:
+            if cancel_pending is not None and cancel_pending():
+                cancelled = True
+                break
+            state = self.store.get_job_state(job_id) or {}
             if state.get("state") in self.TERMINAL_STATES:
-                terminal.append((float(state.get("updated_at") or 0), jid))
-        terminal.sort()
+                self._retention_terminal[job_id] = float(
+                    state.get("updated_at") or 0
+                )
+                try:
+                    self.store.backfill_summary(job_id, state)
+                except OSError:
+                    logger.debug("summary backfill failed for %s", job_id, exc_info=True)
+            else:
+                self._retention_terminal.pop(job_id, None)
+        self._retention_cursor = (start + len(scanned)) % len(job_ids)
+        live_ids = set(job_ids)
+        for dead in set(self._retention_terminal) - live_ids:
+            self._retention_terminal.pop(dead, None)
+        if cancelled:
+            return []
+        excess = len(self._retention_terminal) - self._max_stored
+        if excess <= 0:
+            return []
+        oldest = sorted(
+            self._retention_terminal,
+            key=self._retention_terminal.get,
+        )[:excess]
         pruned: list[str] = []
-        for _ts, jid in terminal[: max(0, len(terminal) - self._max_stored)]:
-            if self.store.drop_job_logs(jid):
-                pruned.append(jid)
+        for job_id in oldest:
+            if cancel_pending is not None and cancel_pending():
+                break
+            current = self.store.get_job_state(job_id) or {}
+            if current.get("state") not in self.TERMINAL_STATES:
+                self._retention_terminal.pop(job_id, None)
+                continue
+            if self.store.drop_job_logs(job_id):
+                pruned.append(job_id)
         return pruned
 
     def _wait_for_slot(self, stop_event: threading.Event) -> bool:
@@ -456,14 +501,18 @@ class JobManager:
                 entry = self._active_jobs[job_id]
                 entry["stop_event"].set()
                 loop = entry.get("loop")
-                if loop is not None:
-                    self._request_loop_stop(loop)
+            else:
+                loop = None
+        if loop is not None:
+            self._request_loop_stop(loop)
 
         def _transition(state):
             if state.get("state") in TERMINAL_JOB_STATES:
                 return
             state["state"] = "STOPPING"
             state["heartbeat_at"] = time.time()
+            state["cancel_requested_at"] = time.time()
+            state["cancel_phase"] = "signalled"
 
         self.store.update_job_state(job_id, _transition)
         self.store.append_log(
@@ -734,7 +783,13 @@ class JobManager:
                 or sentinel.exists()
                 or current.get("state") == "STOPPING"
             ):
-                self._update_state(job_id, "CANCELLED", report=report_content)
+                self._update_state(
+                    job_id,
+                    "CANCELLED",
+                    report=report_content,
+                    cancel_phase="complete",
+                    cancel_finished_at=time.time(),
+                )
             if slot_held:
                 self._release_slot()
             with self._lock:

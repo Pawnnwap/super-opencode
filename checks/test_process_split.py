@@ -26,6 +26,8 @@ from services.jobs.worker_service import (
     _acquire_lock,
     _mark_orphans,
     _release_worker_lock,
+    _running_job_count,
+    _terminate_orphans,
 )
 from supervisor.utils.config import SupervisorConfig
 
@@ -395,3 +397,49 @@ def test_sentinel_marked_pending_job_is_never_claimed(tmp_path):
     client.cancel_job(job_id)
     assert not manager.run_stored_job(job_id)
     assert (manager.store.get_job_state(job_id) or {}).get("state") == "CANCELLED"
+
+
+def test_daemon_start_finalizes_stale_stopping_job(tmp_path):
+    _, manager = _make(tmp_path)
+    job_id = "run_stopping000001"
+    manager.store.save_job_state(
+        job_id,
+        {"type": "run", "state": "STOPPING", "config": {}, "heartbeat_at": 1.0},
+    )
+
+    flagged = _mark_orphans(manager)
+
+    assert flagged == [job_id]
+    state = manager.store.get_job_state(job_id)
+    assert state["state"] == "CANCELLED"
+    assert "cancellation" in state["abandon_reason"]
+
+
+def test_orphan_cleanup_includes_stopping_jobs(tmp_path, monkeypatch):
+    _, manager = _make(tmp_path)
+    job_id = "run_stopping000002"
+    manager.store.save_job_state(
+        job_id,
+        {"type": "run", "state": "STOPPING", "config": {"run_id": job_id}},
+    )
+    manager.store.save_job_state(
+        "run_finished000003",
+        {"type": "run", "state": "SUCCESS", "config": {}},
+    )
+    cleaned = []
+    monkeypatch.setattr(
+        "supervisor.runtime.process_control.terminate_orphaned_run",
+        lambda run_id, **_kwargs: cleaned.append(run_id) or 1,
+    )
+
+    _terminate_orphans(manager)
+
+    assert cleaned == [job_id]
+
+
+def test_pulse_stop_guard_counts_stopping_but_not_summary_sidecars(tmp_path):
+    _, manager = _make(tmp_path)
+    manager.store.save_job_state("run_stop", {"state": "STOPPING"})
+    manager.store.save_job_state("run_done", {"state": "SUCCESS"})
+
+    assert _running_job_count(manager.store.store_dir) == 1

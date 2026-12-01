@@ -45,10 +45,10 @@ def english_by_default(monkeypatch, tmp_path):
     i18n.set_lang("en")
 
 
-def _page() -> None:
+async def _page() -> None:
     layout.apply_theme()
-    layout.render_shell("run", get_job_manager())
-    run.render()
+    await layout.render_shell("run", get_job_manager())
+    await run.render()
 
 
 def test_english_is_the_default_page():

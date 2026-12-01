@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import shutil
+import threading
 import time
 from collections.abc import Generator
 from dataclasses import asdict, dataclass, replace
@@ -225,9 +226,16 @@ def diff_file_hashes(before: dict[str, str], after: dict[str, str]) -> FileDelta
 class OccamRazorStage:
     """Run optional code-reduction pass against an isolated copy."""
 
-    def __init__(self, config: SupervisorConfig, protocol_text: str):
+    def __init__(
+        self,
+        config: SupervisorConfig,
+        protocol_text: str,
+        *,
+        cancel_event: threading.Event | None = None,
+    ):
         self.config = config
         self.protocol_text = protocol_text
+        self.cancel_event = cancel_event or threading.Event()
 
     def run(self) -> Generator[Event]:
         workspace = self.config.workspace.resolve()
@@ -284,6 +292,7 @@ class OccamRazorStage:
                     plan_mode_rounds=0,
                 ),
                 agent="build",
+                cancel_event=self.cancel_event,
             )
             try:
                 yield from runner.start(prompt)

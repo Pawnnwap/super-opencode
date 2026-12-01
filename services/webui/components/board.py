@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from html import escape
 from pathlib import Path
@@ -109,6 +110,7 @@ class JobBoard:
         self._history_total = 0
         # job_id -> (mtime_ns, size, record) for the store walk.
         self._state_cache: dict[str, tuple] = {}
+        self._collect_task: asyncio.Task | None = None
         # Run-board only: run id -> its per-run harvest folder ("already
         # collected"), rebuilt by every scan.
         self._collected = {}
@@ -149,7 +151,21 @@ class JobBoard:
             self.history_exp.set_visibility(False)
             self._empty_label.set_visibility(False)
         self.timer = ui.timer(1.5, self.refresh)
-        self.refresh_sync()
+        # Page construction must never perform the store walk on the event
+        # loop. A zero-delay async timer starts after the page is built.
+        ui.timer(0, self.initialize, once=True)
+
+    async def _collect_shared(self) -> tuple[list[dict], int]:
+        """Share one in-flight store walk across page load and timer refreshes."""
+        task = getattr(self, "_collect_task", None)
+        if task is None or task.done():
+            task = asyncio.create_task(nicegui_run.io_bound(self._collect))
+            self._collect_task = task
+        return await asyncio.shield(task)
+
+    async def initialize(self) -> None:
+        """Load the first board snapshot without blocking page construction."""
+        self._render(*await self._collect_shared())
 
     # ------------------------------------------------------------------ #
 
@@ -330,14 +346,6 @@ class JobBoard:
 
     # ------------------------------------------------------------------ #
 
-    def refresh_sync(self) -> None:
-        """One-off synchronous refresh (page load, after delete).
-
-        The per-store scan is milliseconds against small state files — fine
-        once, but never on the 1.5 s timer: see :meth:`refresh`.
-        """
-        self._render(*self._collect())
-
     async def refresh(self) -> None:
         """Timer/filter refresh: collect job states on a worker thread.
 
@@ -346,8 +354,7 @@ class JobBoard:
         the loop behind worker-thread disk/GIL pressure whenever jobs streamed
         heavily - the browser saw the websocket die: "UI loses connection".
         """
-        collected = await nicegui_run.io_bound(self._collect)
-        self._render(*collected)
+        self._render(*await self._collect_shared())
 
     def _render(self, jobs: list[dict], incomplete: int = 0) -> None:
         workspaces = sorted({workspace_name(j) for j in jobs} - {""})
@@ -589,7 +596,7 @@ class JobBoard:
         self.history_more_button.set_visibility(more)
         self.history_footer.set_visibility(True)
 
-    def _show_more_history(self) -> None:
+    async def _show_more_history(self) -> None:
         """Grow History by one page, then render the new cards.
 
         The signature is deliberately NOT cleared: ``_render_history`` sees
@@ -597,7 +604,7 @@ class JobBoard:
         appends only the new cards, keeping the operator's scroll position.
         """
         self._history_limit += _HISTORY_PAGE
-        self.refresh_sync()
+        await self.refresh()
 
     def _render_batch_card(self, batch_id: str, members: list[dict]) -> None:
         states = [m["status"].get("state", "?") for m in members]
@@ -644,8 +651,8 @@ class JobBoard:
                         ),
                     ).props("outline color=none dense").classes("text-xs")
 
-    def _cancel_batch(self, batch_id: str) -> None:
-        cancelled = self.job_manager.cancel_batch(batch_id)
+    async def _cancel_batch(self, batch_id: str) -> None:
+        cancelled = await nicegui_run.io_bound(self.job_manager.cancel_batch, batch_id)
         ui.notify(
             i18n.tr(
                 "Cancelled {n} job(s) of batch {id}",
@@ -745,16 +752,17 @@ class JobBoard:
                         + '"',
                     ).classes("sop-danger").tooltip(i18n.t("Remove this record"))
 
-    def _stop(self, job_id: str) -> None:
-        if self.job_manager.cancel_job(job_id):
+    async def _stop(self, job_id: str) -> None:
+        cancelled = await nicegui_run.io_bound(self.job_manager.cancel_job, job_id)
+        if cancelled:
             ui.notify(i18n.tr("Stop requested: {id}", id=job_id))
         else:
             ui.notify(
                 i18n.t("Stop failed: cancellation was not persisted"), type="negative"
             )
 
-    def _delete(self, job_id: str) -> None:
-        self.job_manager.store.delete_job(job_id)
-        self.refresh_sync()
+    async def _delete(self, job_id: str) -> None:
+        await nicegui_run.io_bound(self.job_manager.store.delete_job, job_id)
+        await self.refresh()
 
     # ------------------------------------------------------------------ #

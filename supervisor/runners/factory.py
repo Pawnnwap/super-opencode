@@ -11,6 +11,7 @@ engine seams, so the supervisor loop is agnostic to which backend it drives.
 from __future__ import annotations
 
 import logging
+import threading
 
 from supervisor.runners.base_runner import BaseRunner
 
@@ -22,7 +23,12 @@ def resolve_engine(config) -> str:
     return (getattr(config, "engine", "opencode") or "opencode").strip().lower()
 
 
-def create_runner(config, agent: str = "", run_id: str = "") -> BaseRunner:
+def create_runner(
+    config,
+    agent: str = "",
+    run_id: str = "",
+    cancel_event: threading.Event | None = None,
+) -> BaseRunner:
     """Build the runner for the configured engine.
 
     Falls back to opencode for any unrecognized engine value so existing
@@ -36,13 +42,23 @@ def create_runner(config, agent: str = "", run_id: str = "") -> BaseRunner:
         from supervisor.runners.codex_runner import CodexRunner
 
         logger.info("Creating CodexRunner (engine=codex, agent=%r)", agent)
-        return _with_run_id(CodexRunner.from_config(config, agent=agent), run_id)
+        return _with_run_id(
+            CodexRunner.from_config(
+                config, agent=agent, cancel_event=cancel_event
+            ),
+            run_id,
+        )
 
     if engine == "pi":
         from supervisor.runners.pi_runner import PiRunner
 
         logger.info("Creating PiRunner (engine=pi, agent=%r)", agent)
-        return _with_run_id(PiRunner.from_config(config, agent=agent), run_id)
+        return _with_run_id(
+            PiRunner.from_config(
+                config, agent=agent, cancel_event=cancel_event
+            ),
+            run_id,
+        )
 
     if engine != "opencode":
         logger.warning("Unknown engine %r; defaulting to opencode.", engine)
@@ -50,7 +66,12 @@ def create_runner(config, agent: str = "", run_id: str = "") -> BaseRunner:
     from supervisor.runners.opencode_runner import OpencodeRunner
 
     logger.info("Creating OpencodeRunner (engine=opencode, agent=%r)", agent)
-    return _with_run_id(OpencodeRunner.from_config(config, agent=agent), run_id)
+    return _with_run_id(
+        OpencodeRunner.from_config(
+            config, agent=agent, cancel_event=cancel_event
+        ),
+        run_id,
+    )
 
 
 def _with_run_id(runner: BaseRunner, run_id: str) -> BaseRunner:

@@ -48,6 +48,63 @@ class JobStateStore:
     def _get_job_path(self, job_id: str) -> Path:
         return self.store_dir / f"{validate_job_id(job_id)}.json"
 
+    def _get_summary_path(self, job_id: str) -> Path:
+        return self.store_dir / f"{validate_job_id(job_id)}.summary.json"
+
+    @staticmethod
+    def _summary_record(state: dict[str, Any]) -> dict[str, Any]:
+        """Board/poll projection: no report body or unrelated config secrets."""
+        config = state.get("config") or {}
+        summary = {
+            key: value
+            for key, value in state.items()
+            if key not in {"report", "logs", "config"}
+        }
+        if isinstance(config, dict):
+            summary["config"] = {
+                key: config[key]
+                for key in ("workspace", "harvest_dir", "run_id", "engine")
+                if key in config
+            }
+        return summary
+
+    def _write_summary(self, job_id: str, state: dict[str, Any]) -> None:
+        """Publish a compact read model; stale sidecars safely fall back to JSON."""
+        path = self._get_job_path(job_id)
+        summary_path = self._get_summary_path(job_id)
+        tmp_path = summary_path.with_name(
+            f"{summary_path.name}.{uuid.uuid4().hex[:8]}.tmp"
+        )
+        try:
+            source_mtime_ns = path.stat().st_mtime_ns
+            payload = {
+                **self._summary_record(state),
+                "source_mtime_ns": source_mtime_ns,
+            }
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            os.replace(tmp_path, summary_path)
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def backfill_summary(self, job_id: str, state: dict[str, Any]) -> None:
+        """Create the read model for a pre-sidecar record without rewriting it."""
+        self._write_summary(job_id, state)
+
+    def _read_summary(self, job_id: str, source_mtime_ns: int) -> dict[str, Any] | None:
+        try:
+            with open(self._get_summary_path(job_id), encoding="utf-8-sig") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict) or record.get("source_mtime_ns") != source_mtime_ns:
+            return None
+        record.pop("source_mtime_ns", None)
+        return record
+
     def _get_logs_path(self, job_id: str) -> Path:
         return self.store_dir / f"{validate_job_id(job_id)}.logs"
 
@@ -181,6 +238,12 @@ class JobStateStore:
                     with open(tmp_path, "w", encoding="utf-8") as f:
                         f.write(payload)
                     os.replace(tmp_path, path)
+                    try:
+                        self._write_summary(job_id, state)
+                    except OSError:
+                        logger.warning(
+                            "Could not write summary sidecar for %s", job_id, exc_info=True
+                        )
                     return
                 except OSError as exc:
                     if attempt == 4:
@@ -256,7 +319,9 @@ class JobStateStore:
         cached = cache.get(job_id)
         if cached is not None and cached[0] == stamp:
             return cached[1]
-        record = self._read_state_file(path)
+        record = self._read_summary(job_id, stat.st_mtime_ns)
+        if record is None:
+            record = self._read_state_file(path)
         cache[job_id] = (stamp, record)
         return record
 
@@ -394,7 +459,7 @@ class JobStateStore:
         if state and state.get("state") not in TERMINAL_JOB_STATES:
             raise ValueError(f"job {job_id} is not terminal")
         base = self._get_logs_path(job_id)
-        for path in [self._get_job_path(job_id), base] + [
+        for path in [self._get_job_path(job_id), self._get_summary_path(job_id), base] + [
             base.with_name(base.name + suffix) for suffix in (".full", ".full.1")
         ]:
             if path.exists():
@@ -432,6 +497,7 @@ class JobStateStore:
             f.stem
             for f in self.store_dir.glob("*.json")
             if f.name not in _CONTROL_FILES
+            and not f.name.endswith(".summary.json")
             and _JOB_ID_RE.fullmatch(f.stem)
             and ".." not in f.stem
         ]

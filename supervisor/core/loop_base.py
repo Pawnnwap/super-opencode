@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -173,6 +174,7 @@ class BaseLoop:
     def __init__(self, config=None):
         self.config = config
         self.runner = None
+        self._cancel_event = threading.Event()
         self.supervisor = None
         self.ctx_monitor = None
         self.guard = None
@@ -291,6 +293,7 @@ class BaseLoop:
 
     def request_stop(self) -> None:
         """Request cooperative loop shutdown without yielding cleanup events."""
+        self._cancel_event.set()
         self._state = LoopState.ENDED_FAILURE
         if self.runner:
             self.runner.stop()
@@ -341,6 +344,7 @@ class BaseLoop:
         self.runner = create_runner(
             self.config,
             agent=agent,
+            cancel_event=self._cancel_event,
         )
         self._setup_process_containment()
         self.ctx_monitor = SessionTracker(
