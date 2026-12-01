@@ -17,6 +17,7 @@ from supervisor.core.loop import SupervisorLoop
 from supervisor.core.loop_base import LoopState
 from supervisor.runners import factory as runner_factory
 from supervisor.runners import process_common
+from supervisor.runners.base_runner import BaseRunner
 from supervisor.runners.factory import create_runner
 from supervisor.runtime import process_control
 from supervisor.utils.config import SupervisorConfig
@@ -133,19 +134,47 @@ def test_silent_plan_runner_is_cancelled_promptly(tmp_path, monkeypatch):
     assert captured["plan"].job_cancel_event.is_set()
 
 
-def test_factory_forwards_shared_cancel_token(tmp_path):
+@pytest.mark.parametrize("engine", ["opencode", "codex", "pi"])
+def test_factory_forwards_shared_cancel_token(tmp_path, engine):
+    """Every engine, not only the default, must receive the job token."""
     config = SupervisorConfig(
         protocol_path=tmp_path / "protocol.md",
         workspace=tmp_path,
+        engine=engine,
     )
     token = threading.Event()
 
-    runner = create_runner(config, cancel_event=token)
+    runner = create_runner(config, agent="build", cancel_event=token)
 
     assert runner.job_cancel_event is token
     assert not process_common._cancel_requested(runner)
     token.set()
     assert process_common._cancel_requested(runner)
+
+
+def test_engine_from_config_signatures_stay_aligned():
+    """An engine override may not narrow the base ``from_config`` signature.
+
+    CodexRunner once dropped ``cancel_event``, and the job died at construction
+    with a TypeError; a runner that accepts the argument but ignores it would
+    have run silently with a dead STOP instead.
+    """
+    import inspect
+
+    from supervisor.runners.codex_runner import CodexRunner
+    from supervisor.runners.opencode_runner import OpencodeRunner
+    from supervisor.runners.pi_runner import PiRunner
+
+    base = inspect.signature(BaseRunner.from_config).parameters
+    for engine_cls in (CodexRunner, OpencodeRunner, PiRunner):
+        params = inspect.signature(engine_cls.from_config).parameters
+        takes_var_kw = any(p.kind is p.VAR_KEYWORD for p in params.values())
+        for name, param in base.items():
+            if name == "cls" or param.kind is param.VAR_KEYWORD:
+                continue
+            assert name in params or takes_var_kw, (
+                f"{engine_cls.__name__}.from_config() cannot accept {name!r}"
+            )
 
 
 def test_reset_session_does_not_clear_shared_job_cancel(tmp_path):

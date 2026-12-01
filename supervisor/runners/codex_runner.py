@@ -82,8 +82,11 @@ class CodexRunner(BaseRunner):
         return max(0, window)
 
     @classmethod
-    def from_config(cls, config, agent: str = "") -> CodexRunner:
-        runner = super().from_config(config, agent=agent)
+    def from_config(cls, config, agent: str = "", **kwargs) -> CodexRunner:
+        # Forwarded, not re-listed: the base owns the shared signature, so this
+        # override cannot silently drop an argument the factory passes (the job
+        # cancel token was dropped here, which broke STOP for engine=codex).
+        runner = super().from_config(config, agent=agent, **kwargs)
         runner.codex_base_url = coerce_str(
             getattr(config, "codex_base_url", ""), "codex_base_url"
         ) or ""

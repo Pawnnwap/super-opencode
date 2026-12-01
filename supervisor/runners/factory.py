@@ -47,6 +47,7 @@ def create_runner(
                 config, agent=agent, cancel_event=cancel_event
             ),
             run_id,
+            cancel_event,
         )
 
     if engine == "pi":
@@ -58,6 +59,7 @@ def create_runner(
                 config, agent=agent, cancel_event=cancel_event
             ),
             run_id,
+            cancel_event,
         )
 
     if engine != "opencode":
@@ -71,13 +73,29 @@ def create_runner(
             config, agent=agent, cancel_event=cancel_event
         ),
         run_id,
+        cancel_event,
     )
 
 
-def _with_run_id(runner: BaseRunner, run_id: str) -> BaseRunner:
-    """Stamp the ownership id (from_config reads config.run_id when present)."""
+def _with_run_id(
+    runner: BaseRunner, run_id: str, cancel_event: threading.Event | None = None
+) -> BaseRunner:
+    """Stamp the ownership id and prove the shared cancel token landed.
+
+    ``from_config`` reads config.run_id when present. The cancel-token check is
+    the wiring guard: an engine subclass whose ``from_config`` narrows the base
+    signature (or forgets to forward) would otherwise run with a dead STOP,
+    because only the job token reaches the process layer while the stream is
+    being consumed.
+    """
     if run_id and not getattr(runner, "run_id", ""):
         runner.run_id = run_id
+    landed = getattr(runner, "job_cancel_event", None)
+    if cancel_event is not None and landed is not cancel_event:
+        raise TypeError(
+            f"{type(runner).__name__}.from_config() dropped the job cancel token; "
+            "STOP could not interrupt this run's engine subprocess."
+        )
     return runner
 
 
