@@ -48,6 +48,9 @@ class AppState:
         # the droplist candidates instead of offering another host's ids.
         self.supervisor_models: list[str] = []
         self.supervisor_models_url: str = ""
+        # Per-model thinking levels declared by the judge endpoint's /models
+        # entries ({} when the endpoint exposes no capability metadata).
+        self.supervisor_model_thinking: dict[str, list[str]] = {}
         # Model-list fetches already attempted in this process, keyed by
         # engine/endpoint. Keeps an unreachable engine from being re-probed
         # on every page view; the Refresh buttons always re-probe.

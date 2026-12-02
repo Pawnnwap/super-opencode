@@ -11,6 +11,10 @@ droplist still accepts a typed id).
 The judge (supervisor) talks to the plain OpenAI-compatible endpoint
 configured by base_url/api key, so its droplist reads the same
 `GET {base_url}/models` listing.
+
+The raw endpoint entries are exposed too: some providers declare per-model
+capability metadata (thinking levels) on the same listing, and the wizard
+reads it from the same fetch instead of a second request.
 """
 
 from __future__ import annotations
@@ -26,8 +30,8 @@ from services.config.opencode_config import fetch_opencode_models
 from supervisor.runners.pi_runner import find_pi
 
 
-def fetch_codex_models(base_url: str, api_key: str, timeout: int = 10) -> list[str]:
-    """Model ids from an OpenAI-compatible endpoint (`{base_url}/models`)."""
+def fetch_model_entries(base_url: str, api_key: str, timeout: int = 10) -> list:
+    """Raw `data` entries from an OpenAI-compatible `{base_url}/models`."""
     base = (base_url or "").strip().rstrip("/")
     if not base:
         return []
@@ -44,13 +48,25 @@ def fetch_codex_models(base_url: str, api_key: str, timeout: int = 10) -> list[s
     except Exception:  # noqa: BLE001 — listing is best-effort; UI falls back to text
         return []
     entries = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, (dict, str))]
+
+
+def model_ids(entries) -> list[str]:
+    """Sorted unique model ids from raw `/models` entries."""
     ids = []
     for entry in entries if isinstance(entries, list) else []:
         if isinstance(entry, dict) and entry.get("id"):
             ids.append(str(entry["id"]))
-        elif isinstance(entry, str):
+        elif isinstance(entry, str) and entry:
             ids.append(entry)
     return sorted(set(ids))
+
+
+def fetch_codex_models(base_url: str, api_key: str, timeout: int = 10) -> list[str]:
+    """Model ids from an OpenAI-compatible endpoint (`{base_url}/models`)."""
+    return model_ids(fetch_model_entries(base_url, api_key, timeout))
 
 
 def fetch_pi_models(exe: str = "", timeout: int = 15) -> list[str]:
@@ -106,6 +122,11 @@ def fetch_supervisor_models(base_url: str, api_key: str) -> list[str]:
     candidates; the UI combobox still accepts a typed id.
     """
     return fetch_codex_models(base_url, api_key)
+
+
+def fetch_supervisor_model_entries(base_url: str, api_key: str) -> list:
+    """Raw judge endpoint entries (ids + any per-model capability metadata)."""
+    return fetch_model_entries(base_url, api_key)
 
 
 def fetch_agent_models(

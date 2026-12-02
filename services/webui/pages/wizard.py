@@ -476,8 +476,8 @@ def _reasoning_select(key: str, label: str, choices: list[str]) -> None:
         on_change=lambda e, k=key: _set_reasoning(k, e.value),
     ).classes("w-48").tooltip(
         i18n.t(
-            "Thinking/reasoning effort for real runs. Choose Default unless "
-            "the model documents these values.",
+            "Thinking/reasoning level for real runs. The options come from "
+            "the selected model's own metadata; Default uses the model default.",
         ),
     )
 
@@ -487,33 +487,94 @@ def _set_reasoning(key: str, value: str) -> None:
     _save()
 
 
-def _agent_variant_choices(engine: str, model: str) -> list[str]:
-    """Variant names for the selected agent model, cheapest first.
+def _on_supervisor_model_change() -> None:
+    """Re-align the judge thinking levels with the newly selected model."""
+    choices = _supervisor_thinking_choices(app_state.get("supervisor_model") or "")
+    current = str(app_state.get("supervisor_reasoning") or "").strip()
+    if current and current not in choices:
+        # A level the new model does not declare would be rejected at call
+        # time; drop it instead of carrying it across the model switch.
+        app_state["supervisor_reasoning"] = ""
+        _save()
+    _thinking_row.refresh()
 
-    opencode: exact per-model variants from the CLI's own resolved config (the
-    same names `--model provider/model#variant` accepts). A model that
-    declares NO variants yields an empty list — offering the generic ladder
-    there is what persisted ``xhigh`` for a model that has none, and opencode
-    2.x then exited 1 with "Variant unavailable" before every model call.
-    codex: the standard reasoning-effort ladder (codex exposes no per-model
-    enumeration; providers accept their subset). pi: its own `--thinking`
-    ladder. Detection failures degrade to the plain effort ladder.
+
+def _agent_variant_choices(engine: str, model: str) -> list[str]:
+    """Thinking levels for the selected agent model, cheapest first.
+
+    Every branch asks the engine's own metadata for THIS model:
+    opencode: per-model ``variants`` from its resolved config (the exact names
+    `--model provider/model#variant` accepts). A model that declares NO
+    variants yields an empty list — offering the generic ladder there is what
+    persisted ``xhigh`` for a model that has none, and opencode 2.x then
+    exited 1 with "Variant unavailable" before every model call.
+    codex: ``supported_reasoning_levels`` from ``codex debug models``.
+    pi: its own ``--thinking`` ladder, but only when ``pi --list-models`` says
+    the model supports thinking at all. Missing metadata degrades to the
+    static ladder (and to no levels for a non-thinking pi model).
     """
     from services.config.connectivity import (
         PI_THINKING_CHOICES,
         REASONING_EFFORT_CHOICES,
         opencode_variant_choices,
     )
+    from services.config.thinking_levels import (
+        codex_thinking_levels,
+        pi_model_thinking,
+    )
+    from supervisor.runners.codex_runner import find_codex
+    from supervisor.runners.pi_runner import find_pi
 
+    exe = app_state.get("opencode_executable") or ""
     if engine == "opencode":
-        return list(
-            opencode_variant_choices(
-                app_state.get("opencode_executable") or "opencode",
-                model or "",
-            )
-        )
+        return list(opencode_variant_choices(exe or "opencode", model or ""))
     if engine == "pi":
+        try:
+            thinking = pi_model_thinking(find_pi(exe), model or "")
+        except FileNotFoundError:
+            thinking = None
+        if thinking is False:
+            return []  # the model itself declares no thinking support
         return list(PI_THINKING_CHOICES)
+    try:
+        levels = codex_thinking_levels(find_codex(exe), model or "")
+    except FileNotFoundError:
+        levels = None
+    return list(levels) if levels else list(REASONING_EFFORT_CHOICES)
+
+
+def _supervisor_thinking_choices(model: str) -> list[str]:
+    """Thinking levels the judge model really accepts, else the default ladder.
+
+    Primary source is the judge endpoint's own /models metadata (cached with
+    the model list). The live vLLM endpoint exposes no capability fields, so
+    when judge and codex point at the SAME endpoint the codex catalog — the
+    engine metadata for that deployment — supplies the levels. Anything else
+    keeps the static effort ladder (the pre-existing behaviour).
+    """
+    from services.config.connectivity import REASONING_EFFORT_CHOICES
+    from services.config.thinking_levels import codex_thinking_levels
+    from supervisor.runners.codex_runner import find_codex
+
+    model = (model or "").strip()
+    endpoint = _supervisor_endpoint()
+    if model and endpoint and app_state.supervisor_models_url == endpoint:
+        cached = app_state.supervisor_model_thinking.get(model)
+        if cached:
+            return list(cached)
+        codex_endpoint = (
+            str(app_state.get("codex_base_url") or "").strip().rstrip("/")
+        )
+        if codex_endpoint == endpoint:
+            try:
+                levels = codex_thinking_levels(
+                    find_codex(app_state.get("opencode_executable") or ""),
+                    model,
+                )
+            except FileNotFoundError:
+                levels = None
+            if levels:
+                return list(levels)
     return list(REASONING_EFFORT_CHOICES)
 
 
@@ -545,6 +606,7 @@ def _supervisor_model_field() -> None:
             "supervisor_model",
             "Supervisor (judge) model",
             _supervisor_models(),
+            on_change=lambda _value: _on_supervisor_model_change(),
             tooltip=(
                 "Pick from the judge endpoint's model list, or type to "
                 "filter it; Enter keeps a typed id that is not listed."
@@ -583,6 +645,32 @@ def _agent_model_field() -> None:
 
 
 @ui.refreshable
+def _thinking_row() -> None:
+    """Thinking-level controls, rebuilt whenever a model (or list) changes."""
+    engine = (app_state.get("engine") or "opencode").strip().lower()
+    if engine == "codex":
+        variant_label = "Codex reasoning effort"
+    elif engine == "pi":
+        variant_label = "Pi thinking level"
+    else:
+        variant_label = "Thinking variant"
+    with ui.row().classes("sop-row"):
+        _reasoning_select(
+            "agent_reasoning",
+            variant_label,
+            _agent_variant_choices(
+                engine,
+                app_state.get("opencode_model") or "",
+            ),
+        )
+        _reasoning_select(
+            "supervisor_reasoning",
+            "Supervisor thinking effort",
+            _supervisor_thinking_choices(app_state.get("supervisor_model") or ""),
+        )
+
+
+@ui.refreshable
 def _advanced_section() -> None:
     """The rarely-touched 20% of configuration, collapsed until asked for.
 
@@ -590,8 +678,6 @@ def _advanced_section() -> None:
     the order is fixed by contract, so it wears the muted surface and says so
     in its caption — everything here can be left alone.
     """
-    from services.config.connectivity import REASONING_EFFORT_CHOICES
-
     engine = (app_state.get("engine") or "opencode").strip().lower()
     with _section(
         "Advanced settings",
@@ -618,26 +704,7 @@ def _advanced_section() -> None:
                     "filter it; a backup must differ from the primary."
                 ),
             )
-        with ui.row().classes("sop-row"):
-            if engine == "codex":
-                variant_label = "Codex reasoning effort"
-            elif engine == "pi":
-                variant_label = "Pi thinking level"
-            else:
-                variant_label = "Thinking variant"
-            _reasoning_select(
-                "agent_reasoning",
-                variant_label,
-                _agent_variant_choices(
-                    engine,
-                    app_state.get("opencode_model") or "",
-                ),
-            )
-            _reasoning_select(
-                "supervisor_reasoning",
-                "Supervisor thinking effort",
-                REASONING_EFFORT_CHOICES,
-            )
+        _thinking_row()
         ui.label(
             "Backup models must differ from the primary; both use the same "
             "API endpoint, so a same-host outage defeats the fallback.",
@@ -813,8 +880,10 @@ async def _autofetch_models() -> None:
     """
     from services.config.agent_models import (
         fetch_agent_models,
-        fetch_supervisor_models,
+        fetch_supervisor_model_entries,
+        model_ids,
     )
+    from services.config.thinking_levels import levels_from_entries
 
     engine = (app_state.get("engine") or "opencode").strip().lower()
     agent_key = _agent_fetch_key()
@@ -846,14 +915,16 @@ async def _autofetch_models() -> None:
         and supervisor_key not in app_state.model_fetch_attempts
     ):
         app_state.model_fetch_attempts.add(supervisor_key)
-        models = await nicegui_run.io_bound(
-            fetch_supervisor_models,
+        entries = await nicegui_run.io_bound(
+            fetch_supervisor_model_entries,
             endpoint,
             str(app_state.get("openai_key") or ""),
         )
+        models = model_ids(entries)
         if models:
             app_state.supervisor_models = models
             app_state.supervisor_models_url = endpoint
+            app_state.supervisor_model_thinking = levels_from_entries(entries)
             _refresh_model_widgets()
 
 
@@ -872,9 +943,11 @@ def _set_model(value: str | None) -> None:
 
 async def _refresh_models(button=None) -> None:
     from services.config.agent_models import fetch_agent_models
+    from services.config.thinking_levels import clear_cache as clear_level_cache
 
     engine = (app_state.get("engine") or "opencode").strip().lower()
     app_state.model_fetch_attempts.add(_agent_fetch_key())
+    clear_level_cache()  # an explicit Refresh re-reads engine capabilities
     ui.notify(i18n.tr("Fetching {engine} model list…", engine=engine))
     async with busy_buttons(*([button] if button is not None else [])):
         models = await nicegui_run.io_bound(
@@ -911,7 +984,11 @@ async def _refresh_models(button=None) -> None:
 
 
 async def _refresh_supervisor_models(button=None) -> None:
-    from services.config.agent_models import fetch_supervisor_models
+    from services.config import thinking_levels
+    from services.config.agent_models import (
+        fetch_supervisor_model_entries,
+        model_ids,
+    )
 
     endpoint = _supervisor_endpoint()
     if not endpoint:
@@ -923,13 +1000,15 @@ async def _refresh_supervisor_models(button=None) -> None:
         )
         return
     app_state.model_fetch_attempts.add(f"supervisor::{endpoint}")
+    thinking_levels.clear_cache()  # an explicit Refresh re-reads capabilities
     ui.notify(i18n.t("Fetching judge model list…"))
     async with busy_buttons(*([button] if button is not None else [])):
-        models = await nicegui_run.io_bound(
-            fetch_supervisor_models,
+        entries = await nicegui_run.io_bound(
+            fetch_supervisor_model_entries,
             endpoint,
             str(app_state.get("openai_key") or ""),
         )
+    models = model_ids(entries)
     if not models:
         ui.notify(
             i18n.tr("No models returned from {url}/models.", url=endpoint),
@@ -937,6 +1016,9 @@ async def _refresh_supervisor_models(button=None) -> None:
         return
     app_state.supervisor_models = models
     app_state.supervisor_models_url = endpoint
+    app_state.supervisor_model_thinking = thinking_levels.levels_from_entries(
+        entries,
+    )
     _refresh_model_widgets()
     ui.notify(i18n.tr("Fetched {n} judge models.", n=len(models)))
 

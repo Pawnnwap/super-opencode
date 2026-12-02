@@ -62,6 +62,8 @@ _ZH: dict[str, str] = {
     "Runtime": "运行时",
     "Execution engine": "执行引擎",
     "Default (model default)": "默认（模型默认值）",
+    "Thinking/reasoning level for real runs. The options come from the "
+    "selected model's own metadata; Default uses the model default.": "真实运行时的思考/推理级别。选项来自所选模型自身的元数据；默认使用模型默认值。",
     "Thinking/reasoning effort for real runs. Choose Default unless the "
     "model documents these values.": "真实运行时的思考/推理强度。除非模型文档说明了这些取值，请选默认。",
     "Agent model ({engine})": "代理模型（{engine}）",
