@@ -21,16 +21,25 @@ Remove-Item 'mcp_smoke.txt'
 $logs = Join-Path $root 'logs'
 if (-not (Test-Path -LiteralPath $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 
+# Port-scoped proxy artifacts: one spelling each, so the tail below reads the
+# very files the proxy this script spawns writes.
+$capLog = Join-Path $logs "codex_compat_proxy.log.$Port"
+$capCache = "$root\codex_capability_cache.json.$Port"
+$proxyOut = Join-Path $logs "proxy$Port.out.log"
+$proxyErr = Join-Path $logs "proxy$Port.err.log"
+
 if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
   if (-not $Upstream) {
     Write-Output "no upstream: pass -Upstream http://HOST:PORT or set SOP_UPSTREAM"
     exit 2
   }
+  # PS 5.1 Start-Process has no -Environment; the proxy inherits these.
+  $env:SOP_CAP_LOG = $capLog
+  $env:SOP_CAP_CACHE = $capCache
   Start-Process -FilePath "$root\venv\Scripts\python.exe" `
     -ArgumentList '-u', 'codex_compat_proxy.py', "$Port", $Upstream `
     -WorkingDirectory $root -WindowStyle Hidden `
-    -RedirectStandardOutput (Join-Path $logs "proxy$Port.out.log") `
-    -RedirectStandardError (Join-Path $logs "proxy$Port.err.log") | Out-Null
+    -RedirectStandardOutput $proxyOut -RedirectStandardError $proxyErr | Out-Null
   Start-Sleep -Seconds 2
 }
 
@@ -51,6 +60,6 @@ $out | Select-String -Pattern '"type":"error"|mcp__|apply_patch|"type":"error"' 
 Write-Output '--- files ---'
 if (Test-Path 'mcp_smoke.txt') { Get-Content 'mcp_smoke.txt' } else { Write-Output 'NO FILE' }
 Write-Output '--- proxy log (this port) ---'
-Get-Content "$root\codex_compat_proxy.log.$Port" -Tail 5 | Out-String -Width 200
+Get-Content $capLog -Tail 5 -ErrorAction SilentlyContinue | Out-String -Width 200
 Write-Output '--- profile ---'
-Get-Content "$root\codex_capability_cache.json.$Port" -Raw | Out-String -Width 200
+Get-Content $capCache -Raw -ErrorAction SilentlyContinue | Out-String -Width 200
