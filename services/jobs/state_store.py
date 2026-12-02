@@ -24,6 +24,7 @@ _CONTROL_FILES = frozenset(
         "ports.json",
         "worker_settings.json",
         "ui_panels.json",
+        "hownow_cache.json",
     }
 )
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
@@ -489,9 +490,9 @@ class JobStateStore:
         """List all tracked job IDs.
 
         The store directory also holds control files (ports.json,
-        worker_settings.json, ui_panels.json). They are not job records, and
-        returning them made every scan parse them as jobs - harmless today
-        only because none carries a ``state`` field.
+        worker_settings.json, ui_panels.json, hownow_cache.json). They are not
+        job records, and returning them made every scan parse them as jobs -
+        harmless today only because none carries a ``state`` field.
         """
         return [
             f.stem

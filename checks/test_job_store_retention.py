@@ -96,11 +96,17 @@ def test_list_jobs_skips_store_control_files(tmp_path):
     """ports.json / worker_settings.json / ui_panels.json are not jobs.
 
     The store is also the IPC channel for ports and settings, and the UI keeps
-    its panel state there; a bare *.json glob handed all three to every scan.
+    its panel state and sweep cache there; a bare *.json glob handed all four
+    to every scan.
     """
     store = JobStateStore(str(tmp_path))
     store.save_job_state("run_real", {"type": "run", "state": "SUCCESS"})
-    for name in ("ports.json", "worker_settings.json", "ui_panels.json"):
+    for name in (
+        "ports.json",
+        "worker_settings.json",
+        "ui_panels.json",
+        "hownow_cache.json",
+    ):
         (tmp_path / name).write_text("{}", encoding="utf-8")
 
     assert store.list_jobs() == ["run_real"]

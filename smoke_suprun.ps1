@@ -16,6 +16,11 @@ if (-not (Test-Path -LiteralPath $Workspace -PathType Container)) {
 Set-Location $Workspace
 Remove-Item 'mcp_smoke.txt'
 
+# Same dedicated log dir as start_suprun.ps1: smoke output must not scatter
+# files in the repo root.
+$logs = Join-Path $root 'logs'
+if (-not (Test-Path -LiteralPath $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
+
 if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
   if (-not $Upstream) {
     Write-Output "no upstream: pass -Upstream http://HOST:PORT or set SOP_UPSTREAM"
@@ -24,7 +29,8 @@ if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Silen
   Start-Process -FilePath "$root\venv\Scripts\python.exe" `
     -ArgumentList '-u', 'codex_compat_proxy.py', "$Port", $Upstream `
     -WorkingDirectory $root -WindowStyle Hidden `
-    -RedirectStandardOutput "$root\proxy$Port.out.log" -RedirectStandardError "$root\proxy$Port.err.log" | Out-Null
+    -RedirectStandardOutput (Join-Path $logs "proxy$Port.out.log") `
+    -RedirectStandardError (Join-Path $logs "proxy$Port.err.log") | Out-Null
   Start-Sleep -Seconds 2
 }
 

@@ -31,9 +31,9 @@ from supervisor.security.redaction import redact_data
 logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
-# Plain root-level cache, like codex_capability_cache.json. NOT inside
-# .job_store: the store globs *.json there as job records.
-_CACHE_PATH = _PROJECT_ROOT / "hownow_cache.json"
+# Panel sweep cache, next to ui_panels.json. The store globs *.json as job
+# records, so the name is whitelisted in state_store._CONTROL_FILES.
+_CACHE_PATH = _PROJECT_ROOT / ".job_store" / "hownow_cache.json"
 
 
 class _SweepState:
@@ -74,6 +74,7 @@ def _save_cache() -> None:
             "finished_at": _state.finished_at,
         }
     try:
+        _CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         _CACHE_PATH.write_text(
             json.dumps(redact_data(data), ensure_ascii=False),
             encoding="utf-8",

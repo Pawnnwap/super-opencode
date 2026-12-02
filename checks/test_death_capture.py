@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -142,6 +143,13 @@ def test_service_logs_live_in_the_dedicated_logs_directory():
         "Join-Path $root 'codex_compat_proxy.err.log'",
     ):
         assert legacy not in src
+    # Neither launcher may redirect or name a .log in the repo root; the
+    # smoke probe used to scatter proxy<port>.out/err.log there.
+    for launcher in ("start_suprun.ps1", "smoke_suprun.ps1"):
+        assert not re.search(r'"\$root\\[^"]*\.log"', _read(launcher)), launcher
+    smoke = _read("smoke_suprun.ps1")
+    assert 'Join-Path $logs "proxy$Port.out.log"' in smoke
+    assert 'Join-Path $logs "proxy$Port.err.log"' in smoke
     guardian = _read("services", "runtime", "guardian.py")
     assert 'LOG_DIR = ROOT / "logs"' in guardian
     # The proxy module still ships as an optional manual tool.
