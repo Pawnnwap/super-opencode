@@ -1,12 +1,16 @@
-"""Engine-matched agent model listing for the UI.
+"""Model listing for the UI droplists (agent engines + judge endpoint).
 
 The agent-model droplist must list the models of the *selected* engine:
 opencode models come from opencode's own CLI listing, codex models from the
 configured OpenAI-compatible endpoint (`GET {base_url}/models`), and pi
 models from `pi --list-models` ("provider/model" ids, exactly what
 `pi --model` accepts). Codex without an external base_url keeps whatever
-model its own ~/.codex config selects, so the UI falls back to free-text
-entry there.
+model its own ~/.codex config selects, so no list is available there (the
+droplist still accepts a typed id).
+
+The judge (supervisor) talks to the plain OpenAI-compatible endpoint
+configured by base_url/api key, so its droplist reads the same
+`GET {base_url}/models` listing.
 """
 
 from __future__ import annotations
@@ -92,6 +96,16 @@ def fetch_pi_models(exe: str = "", timeout: int = 15) -> list[str]:
         return sorted(set(models))
     except Exception:  # noqa: BLE001 — listing is best-effort; UI falls back to text
         return []
+
+
+def fetch_supervisor_models(base_url: str, api_key: str) -> list[str]:
+    """Model ids from the judge's OpenAI-compatible endpoint (may be empty).
+
+    The judge uses base_url/api_key exactly like the codex engine, so the
+    same ``/models`` listing applies. No endpoint configured -> no
+    candidates; the UI combobox still accepts a typed id.
+    """
+    return fetch_codex_models(base_url, api_key)
 
 
 def fetch_agent_models(

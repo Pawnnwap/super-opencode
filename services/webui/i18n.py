@@ -70,6 +70,23 @@ _ZH: dict[str, str] = {
     "Fetch models": "获取模型",
     "Re-read the engine's model list.": "重新读取引擎的模型列表。",
     "Read the engine's model list.": "读取引擎的模型列表。",
+    "Pick from the engine's model list, or type to filter it; Enter keeps "
+    "a typed id that is not listed.": "从引擎模型列表中选择，或输入以过滤列表；"
+    "回车可保留列表中没有的模型 ID。",
+    "Pick from the judge endpoint's model list, or type to filter it; Enter "
+    "keeps a typed id that is not listed.": "从裁判端点的模型列表中选择，或输入以过滤列表；"
+    "回车可保留列表中没有的模型 ID。",
+    "Pick from the agent's model list, or type to filter it; a backup must "
+    "differ from the primary.": "从代理模型列表中选择，或输入以过滤列表；备用模型必须与主模型不同。",
+    "Pick from the judge endpoint's model list, or type to filter it; a "
+    "backup must differ from the primary.": "从裁判端点的模型列表中选择，或输入以过滤列表；"
+    "备用模型必须与主模型不同。",
+    "Re-read the judge endpoint's model list.": "重新读取裁判端点的模型列表。",
+    "Set the API base URL first — the judge model list is read from its "
+    "/models endpoint.": "请先设置 API 基础 URL — 裁判模型列表从其 /models 端点读取。",
+    "Fetching judge model list…": "正在获取裁判模型列表…",
+    "Fetched {n} judge models.": "已获取 {n} 个裁判模型。",
+    "No models returned from {url}/models.": "{url}/models 未返回任何模型。",
     "Advanced settings": "高级设置",
     "Not needed for a normal run — models, arbiter, limits": "常规运行无需改动 — 模型、裁决器、限额",
     "Models & reasoning": "模型与推理",

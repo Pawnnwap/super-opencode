@@ -107,6 +107,64 @@ def _bind_input(
     ).classes(classes or "w-72 mono")
 
 
+def _model_options(candidates: list[str], *extra: str) -> list[str]:
+    """Candidate model ids, de-duplicated, plus any persisted value.
+
+    The current value must stay an option: a select whose value is not among
+    its options renders as an empty field, which would make a configured
+    model look unset as soon as an endpoint stops listing it.
+    """
+    ordered: dict[str, None] = {}
+    for raw in [*candidates, *extra]:
+        name = str(raw or "").strip()
+        if name:
+            ordered.setdefault(name, None)
+    return list(ordered)
+
+
+def _bind_model_select(
+    key: str,
+    label: str,
+    candidates: list[str],
+    *,
+    classes: str = "w-72 mono",
+    on_change: Callable[[str], None] | None = None,
+    tooltip: str = "",
+):
+    """Editable model droplist (combobox), one control for every model field.
+
+    Picking from the droplist is the default path. Typing filters the same
+    candidates with Quasar's plain, case-insensitive substring match
+    (``with_input``), and Enter accepts a typed id that is not listed
+    (``new_value_mode='add-unique'``), so an endpoint that cannot enumerate
+    its models never forces a detour to another widget.
+    """
+    current = str(app_state.get(key) or "").strip()
+
+    def _change(e) -> None:
+        value = str(e.value or "").strip()
+        # Erasing the filter text is not a decision to unset the model; only
+        # a real pick or a typed id (Enter) carries a non-empty value.
+        if not value:
+            return
+        app_state[key] = value
+        _save()
+        if on_change is not None:
+            on_change(value)
+
+    select = ui.select(
+        _model_options(candidates, current),
+        value=current or None,
+        label=i18n.t(label),
+        with_input=True,
+        new_value_mode="add-unique",
+        on_change=_change,
+    ).classes(classes)
+    if tooltip:
+        select.tooltip(i18n.t(tooltip))
+    return select
+
+
 def _bind_switch(key: str, label: str, *, on_change: Callable[[], None] | None = None):
     def _change(e) -> None:
         app_state[key] = bool(e.value)
@@ -329,7 +387,7 @@ def _config_section() -> None:
         with ui.row().classes("sop-row"):
             _bind_input("openai_key", "API key", password=True)
             _bind_input("base_url", "API base URL (optional)")
-            _bind_input("supervisor_model", "Supervisor (judge) model")
+            _supervisor_model_field()
         theme.group_label("Workspace")
         _bind_input(
             "workspace",
@@ -346,6 +404,10 @@ def _config_section() -> None:
                 on_change=lambda e: _set_engine(e.value),
             ).classes("w-48")
             _agent_model_field()
+        # Warm both model droplists after the page settles, so the default
+        # path (pick from the list) works on first visit, not only after a
+        # manual Refresh.
+        _schedule_model_autofetch()
 
 
 @ui.refreshable
@@ -455,48 +517,72 @@ def _agent_variant_choices(engine: str, model: str) -> list[str]:
     return list(REASONING_EFFORT_CHOICES)
 
 
-def _agent_model_field() -> None:
-    """Agent model droplist (or free input) + fetch button, nothing else."""
+def _supervisor_endpoint() -> str:
+    return str(app_state.get("base_url") or "").strip().rstrip("/")
+
+
+def _supervisor_models() -> list[str]:
+    """Cached judge model ids, valid only for the endpoint they came from."""
+    endpoint = _supervisor_endpoint()
+    if endpoint and app_state.supervisor_models_url == endpoint:
+        return list(app_state.supervisor_models)
+    return []
+
+
+def _agent_models() -> list[str]:
+    """Cached agent model ids, valid only for the engine they came from."""
     engine = (app_state.get("engine") or "opencode").strip().lower()
-    models = app_state.opencode_models if app_state.model_list_engine == engine else []
-    if models:
-        current = app_state.get("opencode_model") or models[0]
-        options = models + [i18n.t("(custom)")]
-        if current and current not in options:
-            options = [current] + options
-        ui.select(
-            options,
-            value=current,
-            label=i18n.tr("Agent model ({engine})", engine=engine),
-            on_change=lambda e: _set_model(e.value),
-        ).classes("w-96 mono")
-        refresh_button = (
-            ui.button(
-                i18n.t("Refresh models"),
-                icon="sync",
-                on_click=lambda: _refresh_models(refresh_button),
-            )
-            .props("flat dense")
-            .tooltip(i18n.t("Re-read the engine's model list."))
+    if app_state.model_list_engine == engine:
+        return list(app_state.opencode_models)
+    return []
+
+
+@ui.refreshable
+def _supervisor_model_field() -> None:
+    """Judge model combobox + fetch button, mirrored by the backup field."""
+    with ui.row().classes("items-end gap-1 flex-nowrap"):
+        _bind_model_select(
+            "supervisor_model",
+            "Supervisor (judge) model",
+            _supervisor_models(),
+            tooltip=(
+                "Pick from the judge endpoint's model list, or type to "
+                "filter it; Enter keeps a typed id that is not listed."
+            ),
         )
-    else:
-        _bind_input(
+        refresh = ui.button(
+            icon="sync",
+            on_click=lambda: _refresh_supervisor_models(refresh),
+        ).props("flat dense").tooltip(
+            i18n.t("Re-read the judge endpoint's model list."),
+        )
+
+
+@ui.refreshable
+def _agent_model_field() -> None:
+    """Agent model combobox (engine list, typed ids accepted) + refresh."""
+    engine = (app_state.get("engine") or "opencode").strip().lower()
+    with ui.row().classes("items-end gap-1 flex-nowrap"):
+        _bind_model_select(
             "opencode_model",
             i18n.tr("Agent model ({engine})", engine=engine),
+            _agent_models(),
+            classes="w-96 mono",
+            on_change=_set_model,
+            tooltip=(
+                "Pick from the engine's model list, or type to filter it; "
+                "Enter keeps a typed id that is not listed."
+            ),
         )
-        refresh_button = (
-            ui.button(
-                i18n.t("Fetch models"),
-                icon="cloud_download",
-                on_click=lambda: _refresh_models(refresh_button),
-            )
-            .props("outline color=none dense")
-            .tooltip(
-                i18n.t("Read the engine's model list."),
-            )
+        refresh = ui.button(
+            icon="sync",
+            on_click=lambda: _refresh_models(refresh),
+        ).props("flat dense").tooltip(
+            i18n.t("Re-read the engine's model list."),
         )
 
 
+@ui.refreshable
 def _advanced_section() -> None:
     """The rarely-touched 20% of configuration, collapsed until asked for.
 
@@ -514,8 +600,25 @@ def _advanced_section() -> None:
     ):
         theme.group_label("Models & reasoning")
         with ui.row().classes("sop-row"):
-            _bind_input("opencode_model_backup", "Agent backup model")
-            _bind_input("supervisor_model_backup", "Supervisor backup model")
+            _bind_model_select(
+                "opencode_model_backup",
+                "Agent backup model",
+                _agent_models(),
+                tooltip=(
+                    "Pick from the agent's model list, or type to filter "
+                    "it; a backup must differ from the primary."
+                ),
+            )
+            _bind_model_select(
+                "supervisor_model_backup",
+                "Supervisor backup model",
+                _supervisor_models(),
+                tooltip=(
+                    "Pick from the judge endpoint's model list, or type to "
+                    "filter it; a backup must differ from the primary."
+                ),
+            )
+        with ui.row().classes("sop-row"):
             if engine == "codex":
                 variant_label = "Codex reasoning effort"
             elif engine == "pi":
@@ -673,21 +776,105 @@ def _advanced_section() -> None:
         _skills_listing()
 
 
-def _set_model(value: str) -> None:
-    if value and value != i18n.t("(custom)"):
-        _stash_protocol_draft()
-        app_state["opencode_model"] = value
-        # Variant names are model-specific — drop a stale selection and
-        # reload so the variant droplist re-aligns with the new model.
-        app_state["agent_reasoning"] = ""
-        app_state.flush()
-        ui.run_javascript("location.reload()")
+def _agent_fetch_key() -> str:
+    """Cache key for one engine/model-source combination of agent models."""
+    return "agent::{}::{}::{}".format(
+        (app_state.get("engine") or "opencode").strip().lower(),
+        app_state.get("opencode_executable") or "",
+        app_state.get("codex_base_url") or "",
+    )
+
+
+def _refresh_model_widgets() -> None:
+    """Rebuild the model droplists after their candidate caches changed."""
+    for refreshable in (
+        _supervisor_model_field,
+        _agent_model_field,
+        _advanced_section,
+    ):
+        try:
+            refreshable.refresh()
+        except Exception:  # the client may be gone mid-fetch
+            logger.debug("Model droplist refresh skipped", exc_info=True)
+
+
+def _schedule_model_autofetch() -> None:
+    """Warm the droplists once per page view, after the page has settled."""
+    ui.timer(0.25, _autofetch_models, once=True)
+
+
+async def _autofetch_models() -> None:
+    """Fill a cold model droplist from its source, once.
+
+    The droplist is the default path, so an empty first paint would still
+    demand typing. Only a cold cache probes, and a failed probe is remembered
+    in ``model_fetch_attempts`` for the process — the Refresh buttons stay
+    the explicit retry and never consult that memory.
+    """
+    from services.config.agent_models import (
+        fetch_agent_models,
+        fetch_supervisor_models,
+    )
+
+    engine = (app_state.get("engine") or "opencode").strip().lower()
+    agent_key = _agent_fetch_key()
+    if (
+        app_state.model_list_engine != engine
+        and agent_key not in app_state.model_fetch_attempts
+    ):
+        app_state.model_fetch_attempts.add(agent_key)
+        models = await nicegui_run.io_bound(
+            fetch_agent_models,
+            engine,
+            app_state.get("opencode_executable") or "",
+            app_state.get("codex_base_url") or "",
+            app_state.get("codex_api_key") or "",
+        )
+        if models:
+            app_state.opencode_models = models
+            app_state.model_list_engine = engine
+            if not app_state.get("opencode_model"):
+                app_state["opencode_model"] = models[0]
+                _save()
+            _refresh_model_widgets()
+
+    endpoint = _supervisor_endpoint()
+    supervisor_key = f"supervisor::{endpoint}"
+    if (
+        endpoint
+        and app_state.supervisor_models_url != endpoint
+        and supervisor_key not in app_state.model_fetch_attempts
+    ):
+        app_state.model_fetch_attempts.add(supervisor_key)
+        models = await nicegui_run.io_bound(
+            fetch_supervisor_models,
+            endpoint,
+            str(app_state.get("openai_key") or ""),
+        )
+        if models:
+            app_state.supervisor_models = models
+            app_state.supervisor_models_url = endpoint
+            _refresh_model_widgets()
+
+
+def _set_model(value: str | None) -> None:
+    value = str(value or "").strip()
+    if not value:
+        return
+    _stash_protocol_draft()
+    app_state["opencode_model"] = value
+    # Variant names are model-specific — drop a stale selection and reload so
+    # the variant droplist re-aligns with the new model.
+    app_state["agent_reasoning"] = ""
+    app_state.flush()
+    ui.run_javascript("location.reload()")
 
 
 async def _refresh_models(button=None) -> None:
     from services.config.agent_models import fetch_agent_models
 
     engine = (app_state.get("engine") or "opencode").strip().lower()
+    app_state.model_fetch_attempts.add(_agent_fetch_key())
     ui.notify(i18n.tr("Fetching {engine} model list…", engine=engine))
     async with busy_buttons(*([button] if button is not None else [])):
         models = await nicegui_run.io_bound(
@@ -721,6 +908,37 @@ async def _refresh_models(button=None) -> None:
                 engine=engine,
             ),
         )
+
+
+async def _refresh_supervisor_models(button=None) -> None:
+    from services.config.agent_models import fetch_supervisor_models
+
+    endpoint = _supervisor_endpoint()
+    if not endpoint:
+        ui.notify(
+            i18n.t(
+                "Set the API base URL first — the judge model list is read "
+                "from its /models endpoint.",
+            ),
+        )
+        return
+    app_state.model_fetch_attempts.add(f"supervisor::{endpoint}")
+    ui.notify(i18n.t("Fetching judge model list…"))
+    async with busy_buttons(*([button] if button is not None else [])):
+        models = await nicegui_run.io_bound(
+            fetch_supervisor_models,
+            endpoint,
+            str(app_state.get("openai_key") or ""),
+        )
+    if not models:
+        ui.notify(
+            i18n.tr("No models returned from {url}/models.", url=endpoint),
+        )
+        return
+    app_state.supervisor_models = models
+    app_state.supervisor_models_url = endpoint
+    _refresh_model_widgets()
+    ui.notify(i18n.tr("Fetched {n} judge models.", n=len(models)))
 
 
 # ── Access & protection ──────────────────────────────────────────────────────
