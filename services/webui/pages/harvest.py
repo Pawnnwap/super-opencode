@@ -14,6 +14,8 @@ from services.jobs.harvest import (
     DEFAULT_HARVEST_PROMPT,
     HARVEST_JOB_TYPE,
     HARVESTABLE_STATES,
+    collected_runs,
+    harvest_batch_dir,
     make_batch_dir,
     match_query,
     search_text,
@@ -44,11 +46,23 @@ def _filter_states(key: str) -> frozenset[str]:
 
 
 def _load_runs(manager) -> list[dict]:
-    """Finished run records with a lowercased search haystack (page load)."""
+    """Finished run records plus the harvest mark the run board also shows.
+
+    ``harvest_dir`` comes from the same reverse link the run board uses:
+    :func:`collected_runs` reads the per-run folders under every harvest
+    batch, so a run that was already harvested (even by a harvest that later
+    failed) is marked here too. One store walk answers both questions — the
+    harvest records are in the same listing.
+    """
     runs: list[dict] = []
+    harvest_dirs: list[str] = []
     for job_id in manager.store.list_jobs():
         state = manager.store.get_job_state(job_id) or {}
-        if state.get("type") != "run":
+        record_type = state.get("type")
+        if record_type == HARVEST_JOB_TYPE:
+            harvest_dirs.append(harvest_batch_dir(state))
+            continue
+        if record_type != "run":
             continue
         if state.get("state") not in HARVESTABLE_STATES:
             continue
@@ -59,6 +73,14 @@ def _load_runs(manager) -> list[dict]:
             "search": search_text(job_id, state),
             "workspace_exists": bool(workspace) and Path(workspace).is_dir(),
         })
+    collected = collected_runs(harvest_dirs)
+    for run in runs:
+        harvest_dir = collected.get(run["id"], "")
+        run["harvest_dir"] = harvest_dir
+        if harvest_dir:
+            # The batch folder a run was collected into is searchable, so
+            # "type to select" also answers "which runs went into that batch".
+            run["search"] += "\n" + harvest_dir.lower()
     runs.sort(key=lambda run: -float(run["state"].get("updated_at") or 0))
     return runs
 
@@ -286,6 +308,21 @@ class HarvesterPanel:
                     ui.label(job_id).classes("mono text-xs shrink-0").style(
                         "width:150px;color:var(--sop-text-1)",
                     )
+                    # Fixed slot even when empty, exactly where the run board
+                    # puts it (left of the state pill): the pills start on the
+                    # same x on every row, marked or not.
+                    with ui.element("div").classes("sop-listrow__mark shrink-0"):
+                        harvest_dir = str(run.get("harvest_dir") or "")
+                        if harvest_dir:
+                            # Same quiet glyph the run board's cards carry; the
+                            # tooltip names the folder it was collected into.
+                            ui.icon("inventory_2").classes(
+                                "sop-listrow__harvest",
+                            ).tooltip(
+                                i18n.tr(
+                                    "Harvested into {folder}", folder=harvest_dir,
+                                ),
+                            )
                     ui.html(format_status_pill(state)).classes("shrink-0")
                     ui.label(_run_meta(run)).classes(
                         "sop-listrow__meta truncate grow",

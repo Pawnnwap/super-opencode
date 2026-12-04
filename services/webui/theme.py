@@ -573,6 +573,13 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .sop-listrow:hover { background: var(--sop-surface-2); }
 .sop-listrow--on { background: var(--sop-accent-soft); border-left-color: var(--sop-accent); }
 .sop-listrow__meta { font-size: 11.5px; color: var(--sop-text-3); }
+/* "Already harvested" on a selection row: the same quiet glyph as the run
+   board's cards. Never coloured by verdict — the row's status pill already
+   is the verdict; this only says "collected before". */
+.sop-listrow__harvest { font-size: 14px; color: var(--sop-text-3); }
+.sop-listrow:hover .sop-listrow__harvest { color: var(--sop-text-2); }
+.sop-listrow__mark { display: flex; align-items: center; justify-content: center;
+  width: 18px; flex: none; }
 .sop-kv { display: grid; grid-template-columns: 92px 1fr; gap: 3px 10px; width: 100%; align-items: baseline; }
 .sop-kv dt { font-size: 11px; color: var(--sop-text-3); }
 .sop-kv dd { font-size: 11.5px; color: var(--sop-text-2); margin: 0; overflow-wrap: anywhere; }

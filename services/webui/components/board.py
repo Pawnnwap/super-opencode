@@ -11,7 +11,7 @@ from typing import ClassVar
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.jobs.harvest import HARVEST_JOB_TYPE, collected_runs
+from services.jobs.harvest import HARVEST_JOB_TYPE, collected_runs, harvest_batch_dir
 from services.jobs.job_states import (
     ACTIVE_JOB_STATES,
     ATTENTION_JOB_STATES,
@@ -214,10 +214,7 @@ class JobBoard:
             # folder (and report.md) for every run it reached, and that folder
             # is exactly what the mark points at.
             if record_type == HARVEST_JOB_TYPE:
-                config = status.get("config") or {}
-                harvest_dirs.append(
-                    str(config.get("harvest_dir") or config.get("workspace") or ""),
-                )
+                harvest_dirs.append(harvest_batch_dir(status))
             if record_type == self.job_type:
                 jobs.append({"id": job_id, "status": status})
         # Deleted jobs must not keep a parse-cache entry alive forever.

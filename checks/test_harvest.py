@@ -166,6 +166,55 @@ def test_collected_runs_sees_folders_a_live_harvest_adds(tmp_path):
     assert set(hv.collected_runs([batch])) == {"run_aaaa1111", "run_bbbb2222"}
 
 
+def test_harvest_batch_dir_prefers_the_explicit_folder(tmp_path):
+    """Both the run board and the harvester page mark from this one field."""
+    assert hv.harvest_batch_dir(
+        {"config": {"harvest_dir": "D:/batch", "workspace": "D:/other"}},
+    ) == "D:/batch"
+    # Records without harvest_dir ran inside their batch folder.
+    assert hv.harvest_batch_dir({"config": {"workspace": "D:/batch"}}) == "D:/batch"
+    assert hv.harvest_batch_dir({}) == ""
+
+
+def test_harvester_selection_marks_runs_already_harvested(tmp_path):
+    """The page's list carries the same reverse link the run board's cards do.
+
+    A run with a per-run folder in any harvest batch is marked; one that was
+    never collected is not, and the batch folder joins its search haystack.
+    """
+    from types import SimpleNamespace
+
+    from services.webui.pages.harvest import _load_runs
+
+    batch = tmp_path / "harvest_20261112_090000"
+    batch.mkdir()
+    (batch / "study_a__run_aaaa1111").mkdir()
+    store = _make_store(
+        tmp_path,
+        {
+            "run_aaaa1111": _run_state(tmp_path / "study_a"),
+            "run_bbbb2222": _run_state(tmp_path / "study_b"),
+            "harvest_x": {
+                "type": "harvest",
+                "state": "SUCCESS",
+                "config": {"harvest_dir": str(batch)},
+                "updated_at": time.time(),
+            },
+        },
+    )
+
+    runs = _load_runs(SimpleNamespace(store=store))
+    marks = {run["id"]: run["harvest_dir"] for run in runs}
+
+    assert set(marks) == {"run_aaaa1111", "run_bbbb2222"}, (
+        "harvest records are batches, never selection rows"
+    )
+    assert marks["run_aaaa1111"].startswith(str(batch))
+    assert marks["run_bbbb2222"] == ""
+    harvested = next(r for r in runs if r["id"] == "run_aaaa1111")
+    assert str(batch).lower() in harvested["search"]
+
+
 def test_report_prefers_state_then_workspace_file(tmp_path):
     workspace = tmp_path / "study"
     workspace.mkdir()

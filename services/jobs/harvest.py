@@ -111,6 +111,17 @@ def unique_child(parent: Path, name: str) -> Path:
     return candidate
 
 
+def harvest_batch_dir(state: dict[str, Any]) -> str:
+    """The folder a harvest job wrote its batch into.
+
+    ``harvest_dir`` is the explicit field; older records (and any that lost
+    it) carry the batch folder as their workspace, because the harvest job
+    runs INSIDE the batch folder it was told to write.
+    """
+    config = state.get("config") or {}
+    return str(config.get("harvest_dir") or config.get("workspace") or "")
+
+
 def collected_runs(harvest_dirs: Iterable[str | Path]) -> dict[str, str]:
     """Map run id -> its per-run harvest folder for every collected run.
 
@@ -389,6 +400,7 @@ __all__ = [
     "HARVEST_JOB_TYPE",
     "HarvestEntry",
     "collected_runs",
+    "harvest_batch_dir",
     "index_markdown",
     "make_batch_dir",
     "match_query",
