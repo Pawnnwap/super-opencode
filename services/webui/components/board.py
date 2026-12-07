@@ -336,8 +336,22 @@ class JobBoard:
                 continue
             if workspace != "All workspaces" and name != workspace:
                 continue
-            if query and query not in f"{job['id']} {name} {job_state}".lower():
-                continue
+            if query:
+                cfg = job["status"].get("config") or {}
+                haystack = " ".join(
+                    str(v)
+                    for v in (
+                        job["id"],
+                        name,
+                        job_state,
+                        cfg.get("engine", ""),
+                        cfg.get("opencode_model", ""),
+                        cfg.get("supervisor_model", ""),
+                    )
+                    if v
+                ).lower()
+                if query not in haystack:
+                    continue
             out.append(job)
         return out
 

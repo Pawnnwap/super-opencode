@@ -64,7 +64,14 @@ class JobStateStore:
         if isinstance(config, dict):
             summary["config"] = {
                 key: config[key]
-                for key in ("workspace", "harvest_dir", "run_id", "engine")
+                for key in (
+                    "workspace",
+                    "harvest_dir",
+                    "run_id",
+                    "engine",
+                    "opencode_model",
+                    "supervisor_model",
+                )
                 if key in config
             }
         return summary
