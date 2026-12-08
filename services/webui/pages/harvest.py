@@ -20,8 +20,9 @@ from services.jobs.harvest import (
     match_query,
     search_text,
 )
-from services.webui import i18n, theme
+from services.webui import i18n, icons, theme
 from services.webui.components.board import JobBoard
+from services.webui.components.kit import harvested_mark
 from services.webui.jobs import get_job_manager, sync_max_parallel_jobs
 from services.webui.launch import render_live_screen, save_and_apply_settings
 from services.webui.layout import format_status_pill
@@ -93,7 +94,7 @@ def _run_meta(run: dict) -> str:
     stamp = time.strftime("%m-%d %H:%M", time.localtime(updated)) if updated else "?"
     bits = [workspace, stamp]
     if run.get("workspace_exists") is False:
-        bits.append(i18n.t("⚠ no workspace"))
+        bits.append(i18n.t("no workspace"))
     if state.get("batch_id"):
         bits.append(i18n.tr("batch {id}", id=state["batch_id"]))
     report_chars = len(str(state.get("report") or ""))
@@ -127,7 +128,7 @@ class HarvesterPanel:
 
     def _build(self) -> None:
         with theme.panel(
-            "Select finished runs", icon="checklist",
+            "Select finished runs", icon=icons.SECTION_SELECT_RUNS,
             subtitle=(
                 "Type to auto-select matching runs (id, workspace, batch or "
                 "final report), or tick them by hand."
@@ -142,11 +143,7 @@ class HarvesterPanel:
                     value="completed", label=i18n.t("State"),
                     on_change=self._on_filter,
                 ).classes("w-64")
-                ui.button(
-                    i18n.t("Select shown"), on_click=self._select_shown,
-                ).props(
-                    "dense outline",
-                )
+                theme.outline_button("Select shown", on_click=self._select_shown)
                 ui.button(
                     i18n.t("Clear"), on_click=self._clear,
                 ).props("dense flat")
@@ -179,7 +176,7 @@ class HarvesterPanel:
         engine = app_state.get("engine") or "opencode"
         model = app_state.get("opencode_model") or i18n.t("(not set)")
         with theme.panel(
-            "Harvest output", icon="drive_file_move",
+            "Harvest output", icon=icons.SECTION_HARVEST_OUTPUT,
             subtitle=i18n.tr("Distilled by {engine} · {model}", engine=engine, model=model),
         ):
             # Where the files land is a decision-time fact: stays visible.
@@ -305,8 +302,8 @@ class HarvesterPanel:
                         value=selected,
                         on_change=lambda e, jid=job_id: self._toggle(jid, e),
                     ).props("dense").classes("shrink-0")
-                    ui.label(job_id).classes("mono text-xs shrink-0").style(
-                        "width:150px;color:var(--sop-text-1)",
+                    ui.label(job_id).classes("mono text-xs shrink-0 sop-jobcard__id").style(
+                        "width:150px",
                     )
                     # Fixed slot even when empty, exactly where the run board
                     # puts it (left of the state pill): the pills start on the
@@ -316,13 +313,7 @@ class HarvesterPanel:
                         if harvest_dir:
                             # Same quiet glyph the run board's cards carry; the
                             # tooltip names the folder it was collected into.
-                            ui.icon("inventory_2").classes(
-                                "sop-listrow__harvest",
-                            ).tooltip(
-                                i18n.tr(
-                                    "Harvested into {folder}", folder=harvest_dir,
-                                ),
-                            )
+                            harvested_mark(harvest_dir, cls="sop-listrow__harvest")
                     ui.html(format_status_pill(state)).classes("shrink-0")
                     ui.label(_run_meta(run)).classes(
                         "sop-listrow__meta truncate grow",
@@ -402,7 +393,6 @@ async def render(job_id: str = "") -> None:
             job_id,
             job_type=HARVEST_JOB_TYPE,
             base_path="/harvest",
-            running_message="Harvest is running in the background.",
             not_found_label=i18n.tr("Harvest job {id} not found.", id=job_id),
         )
         return
@@ -416,9 +406,9 @@ async def render(job_id: str = "") -> None:
     runs = await nicegui_run.io_bound(_load_runs, manager)
     HarvesterPanel(manager, runs)
 
-    with ui.row().classes("sop-section-head"):
-        ui.icon("view_kanban")
-        ui.label(i18n.t("Harvest Board")).classes("sop-h2")
-        ui.space()
-        ui.label(i18n.t("finished harvest jobs")).classes("sop-hint")
+    theme.section_head(
+        "Harvest Board",
+        icon=icons.SECTION_BOARD,
+        hint="finished harvest jobs",
+    )
     JobBoard(manager, HARVEST_JOB_TYPE, base_path="/harvest")

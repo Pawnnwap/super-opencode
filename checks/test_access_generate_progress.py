@@ -32,8 +32,11 @@ def _auto_generate_body() -> str:
 def test_generator_reports_character_progress():
     """Same shape as protocol generation: reasoning/answer counters + elapsed."""
     body = _auto_generate_body()
-    assert "reasoning chars" in body
-    assert "answer chars" in body
+    # The wording lives in one shared clause (_stream_counts), so the three
+    # streaming status lines cannot drift apart.
+    assert "_stream_counts(" in body
+    assert "reasoning chars" in _wizard_src()
+    assert "answer chars" in _wizard_src()
     assert "_live(" in body, "the status line must be driven by a progress sink"
 
 

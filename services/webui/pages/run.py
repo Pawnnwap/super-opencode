@@ -7,7 +7,7 @@ from pathlib import Path
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.webui import i18n, theme
+from services.webui import i18n, icons, theme
 from services.webui.batch_launch import batch_launch_failure_message
 from services.webui.components.board import JobBoard
 from services.webui.components.busy import busy_buttons
@@ -36,31 +36,33 @@ def _render_readiness(workspace: Path, *, ready: bool | None = None) -> bool:
 
     ``ready`` is passed in when the caller already resolved it, so the page
     and the launch gate can never disagree about the same filesystem fact.
+
+    The strip says nothing when the protocol is there: the launch panel's own
+    subtitle already names it, and a permanent green banner on a healthy page
+    is noise. It exists to explain a blocker.
     """
     from supervisor.protocols.protocol import resolve_protocol_path
 
     if ready is None:
         ready = _has_protocol(workspace)
-    proto_path = resolve_protocol_path(workspace)
     if ready:
-        theme.notice(
-            "ok",
-            i18n.tr(
-                "{name} ready in {workspace} — this launch reads it.",
-                name=proto_path.name, workspace=workspace.name,
-            ),
-        )
         return True
 
+    proto_path = resolve_protocol_path(workspace)
+
     def _go() -> None:
-        ui.button(
-            i18n.t("Open Protocol Wizard"),
-            on_click=lambda: ui.navigate.to("/"),
-        ).props("outline color=none dense")
+        theme.outline_button(
+            "Open Protocol Wizard",
+            on_click=lambda: ui.navigate.to("/wizard"),
+        )
 
     theme.notice(
         "bad",
-        "No protocol in this workspace — Live Run would have nothing to execute.",
+        i18n.tr(
+            "No {name} in {workspace} — Live Run would have nothing to execute.",
+            name=proto_path.name,
+            workspace=workspace.name,
+        ),
         action=_go,
     )
     return False
@@ -91,7 +93,7 @@ def _render_launch_form(
     missing = list(missing or [])
     with theme.panel(
         "Start a task",
-        icon="play_arrow",
+        icon=icons.SECTION_START,
         subtitle=i18n.tr(
             "Protocol: {name} · one job per launch", name=workspace.name,
         ),
@@ -116,24 +118,31 @@ def _render_launch_form(
             )
         # Laid out flat on purpose: these are the settings a launch depends on,
         # and hiding them behind a disclosure made the effective options easy
-        # to miss. The live summary keeps the values visible even so.
+        # to miss. Each one writes straight to the settings store, so the
+        # wizard's copies of the same values and these can never disagree.
+        def _persist() -> None:
+            app_state["plan_mode_rounds"] = int(plan_rounds.value or 0)
+            app_state["enable_occam_razor"] = bool(occam.value)
+            app_state["enable_supervisor_skills"] = bool(skills.value)
+            app_state.schedule_save()
+
         with ui.row().classes("sop-row"):
             plan_rounds = ui.number(
                 i18n.t("Plan mode rounds"),
                 value=int(app_state.get("plan_mode_rounds", 1)),
                 min=0,
                 max=10,
-                on_change=lambda _e: _update_summary(),
+                on_change=lambda _e: _persist(),
             ).classes("w-44")
             occam = ui.switch(
                 i18n.t("Occam Razor"),
                 value=bool(app_state.get("enable_occam_razor")),
-                on_change=lambda _e: _update_summary(),
+                on_change=lambda _e: _persist(),
             )
             skills = ui.switch(
                 i18n.t("Supervisor skills"),
                 value=bool(app_state.get("enable_supervisor_skills")),
-                on_change=lambda _e: _update_summary(),
+                on_change=lambda _e: _persist(),
             ).tooltip(
                 "Show the supervisor a skill catalog it may load on demand "
                 "(LOAD_SKILL); judge-context only.",
@@ -144,7 +153,6 @@ def _render_launch_form(
                 value=1,
                 min=1,
                 max=16,
-                on_change=lambda _e: _update_summary(),
             ).classes("w-44").tooltip(
                 ">1 clones this workspace N times (one isolated study per "
                 "copy) and launches them as one batch.",
@@ -154,26 +162,9 @@ def _render_launch_form(
                  "protocol": i18n.t("protocol.md only")},
                 value="copy",
                 label=i18n.t("Replica init"),
-                on_change=lambda _e: _update_summary(),
             ).tooltip(
                 i18n.t("How each parallel instance's workspace is seeded."),
             ).classes("w-72")
-
-        def _update_summary() -> None:
-            count = int(replicas.value or 1)
-            bits = [
-                i18n.tr("{n} instance(s)", n=count),
-                i18n.tr("plan rounds {n}", n=int(plan_rounds.value or 0)),
-                i18n.tr("occam {state}", state=i18n.t(
-                    "on" if occam.value else "off",
-                )),
-                i18n.tr("skills {state}", state=i18n.t(
-                    "on" if skills.value else "off",
-                )),
-            ]
-            if count > 1:
-                bits.append(i18n.tr("init: {mode}", mode=init_mode.value))
-            summary.set_text(" · ".join(bits))
 
         async def _launch() -> None:
             # Disabling is brief here — the enqueue is fast — but it stops a
@@ -229,24 +220,17 @@ def _render_launch_form(
                 ui.navigate.to(target)
 
         with ui.row().classes("w-full items-end gap-4 flex-wrap"):
-            summary = ui.label("").classes("sop-meta mono grow")
-            with ui.column().classes("items-end gap-1"):
-                launch_button = ui.button(
-                    i18n.t("Launch"), on_click=_launch,
-                ).props(
-                    "color=primary",
-                ).classes("px-6")
-                if locked:
-                    launch_button.set_enabled(False)
-                    ui.label(
-                        i18n.tr(
-                            "disabled: {missing}",
-                            missing=" and ".join(
-                                missing or [i18n.t("requirements are not met")],
-                            ),
-                        ),
-                    ).classes("sop-hint")
-        _update_summary()
+            ui.space()
+            launch_button = ui.button(
+                i18n.t("Launch"), on_click=_launch,
+            ).props(
+                "color=primary",
+            ).classes("px-6")
+            if locked:
+                launch_button.set_enabled(False)
+        # No caption under the button: the lock notice above already names
+        # every blocker, and printing the same list twice made the panel read
+        # like two different problems.
 
 
 def _has_running_job() -> bool:
@@ -265,7 +249,6 @@ async def render(job_id: str = "") -> None:
             job_id,
             job_type="run",
             base_path="/run",
-            running_message="Task is running in the background.",
             not_found_label=i18n.tr("Run job {id} not found.", id=job_id),
         )
         return
@@ -274,9 +257,7 @@ async def render(job_id: str = "") -> None:
     if workspace is None:
         # No workspace means no launch — but the board is still the record of
         # what already ran, so it stays on the page instead of a dead end.
-        with ui.row().classes("sop-section-head"):
-            ui.icon("view_kanban")
-            ui.label(i18n.t("Task Board")).classes("sop-h2")
+        theme.section_head("Task Board", icon=icons.SECTION_BOARD)
         JobBoard(manager, "run")
         return
 
@@ -304,9 +285,11 @@ async def render(job_id: str = "") -> None:
     _render_launch_form(workspace, locked=locked, missing=missing)
     HowNowPanel()
 
-    with ui.row().classes("sop-section-head"):
-        ui.icon("view_kanban")
-        ui.label(i18n.t("Task Board")).classes("sop-h2")
-        ui.space()
-        ui.label(i18n.t("live · 1.5 s refresh")).classes("sop-hint")
+    # The board's "Auto-refresh" switch owns the cadence; this states it, and
+    # it is the only place on the page that does.
+    theme.section_head(
+        "Task Board",
+        icon=icons.SECTION_BOARD,
+        hint="live · 1.5 s refresh",
+    )
     JobBoard(manager, "run")

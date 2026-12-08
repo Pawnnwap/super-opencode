@@ -139,16 +139,26 @@ def test_shell_reads_the_store_through_one_shared_snapshot():
     src = _read("services", "webui", "layout.py")
     assert "_SNAPSHOT_TTL" in src
     assert "def _store_snapshot" in src
-    # Both shell readers must go through the snapshot, not the store.
-    for reader in ("def _queue_counts", "def active_jobs"):
-        body = src.split(reader)[1].split("\ndef ", 1)[0]
-        assert "_store_snapshot(" in body, f"{reader} still walks the store"
-        assert ".list_jobs()" not in body
+    # The shell reader must go through the snapshot, not the store. (The
+    # second reader, _queue_counts, was removed as an orphan: active_jobs is
+    # the one shared "what is active" helper.)
+    body = src.split("def active_jobs")[1].split("\ndef ", 1)[0]
+    assert "_store_snapshot(" in body, "active_jobs still walks the store"
+    assert ".list_jobs()" not in body
     # The detail page's sibling switcher shares it too.
     screen = _read("services", "webui", "components", "live_screen.py")
     switcher = screen.split("def _render_switcher")[1].split("\n    def ", 1)[0]
     assert "_store_snapshot(" in switcher
     assert ".list_jobs()" not in switcher
+
+
+def _count_active(layout, manager) -> int:
+    """A second consumer shape over the snapshot, like render_shell's counts."""
+    return sum(
+        1
+        for row in layout.active_jobs(manager, "run")
+        if row.get("state") == "RUNNING"
+    )
 
 
 def test_store_snapshot_is_cached_and_scoped_per_store():
@@ -180,7 +190,7 @@ def test_store_snapshot_is_cached_and_scoped_per_store():
     assert reads == 1
     # Second read inside the TTL must not touch the store again.
     layout.active_jobs(manager)
-    layout._queue_counts(manager, "run")
+    _count_active(layout, manager)
     assert store.reads == reads
 
     # A different store object is its own cache entry, never the old rows.

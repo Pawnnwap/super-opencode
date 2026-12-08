@@ -21,7 +21,7 @@ from pathlib import Path
 from nicegui import ui
 
 from services.jobs.hownow import run_hownow_sweep
-from services.webui import i18n
+from services.webui import i18n, icons
 from services.webui.components.log_panel import TailStrip
 from services.webui.jobs import get_job_manager
 from services.webui.launch import save_and_apply_settings
@@ -160,19 +160,14 @@ class HowNowPanel:
 
         with theme.panel(
             "How now",
-            icon="radar",
+            icon=icons.SECTION_HOW_NOW,
             tone="quiet",
             subtitle=(
                 "Wake one fresh agent turn to sweep every live session and "
                 "report which runs need you. Keeps running if you leave."
             ),
             actions=lambda: (
-                ui.button(
-                    i18n.t("Run sweep"),
-                    on_click=self._start,
-                )
-                .props("outline color=none dense")
-                .tooltip(
+                theme.outline_button("Run sweep", on_click=self._start).tooltip(
                     i18n.t("Start a sweep (one at a time)."),
                 )
             ),
@@ -241,7 +236,6 @@ class HowNowPanel:
             self._body.set_visibility(False)
             self._timer.active = False
             return
-        self._body.set_visibility(True)
         self._body.set_visibility(True)
         with self._results:
             took = int(finished_at - started_at) if started_at and finished_at else 0

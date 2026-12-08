@@ -19,7 +19,7 @@ from typing import ClassVar
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.webui import i18n
+from services.webui import i18n, icons, theme
 from services.webui.log_format import (
     DEFAULT_HIDDEN_LEVELS,
     event_counts,
@@ -30,25 +30,11 @@ from services.webui.log_format import (
 )
 from supervisor.utils.text_utils import sanitize_event_message
 
-_BLOCK_LABELS = {
-    "opencode_prompt": "▶ PROMPT → agent",
-    "opencode_output": "◀ OUTPUT ← agent",
-    "agent_thought": "💭 AGENT THOUGHT",
-    "supervisor_response": "🧠 SUPERVISOR",
-    "supervisor_read_files": "📂 SUPERVISOR READ FILES",
-}
-
-_ICONS = {
-    # Text markers, not emoji: they align in a monospace column, they survive
-    # a colour-blind reader, and they are actually read out by a screen reader
-    # (the emoji set rendered as "red circle" / "wrench").
-    "agent_thought": "[THINK] ",
-    "tool": "[TOOL] ",
-    "warn": "[WRN] ",
-    "error": "[ERR] ",
-    "success": "[OK] ",
-    "blocked": "[BLOCKED] ",
-}
+# Level markers and block headers live in the icon vocabulary: one module owns
+# every glyph the UI draws, so the two parallel marker tables that used to sit
+# here (one of them still emoji) cannot drift apart again.
+_ICONS = icons.LOG_MARKERS
+_BLOCK_LABELS = icons.LOG_BLOCKS
 
 
 def _one_line(event: dict, start: float | None) -> str:
@@ -163,9 +149,11 @@ class LogPanel:
                 )
                 .props("dense")
                 .tooltip(
-                    "The agent's plain-text prose and reasoning summaries "
-                    "(💭 thoughts). Tool I/O stays out; tool markers have their "
-                    "own toggle.",
+                    i18n.t(
+                        "The agent's plain-text prose and reasoning summaries. "
+                        "Tool I/O stays out; tool markers have their own "
+                        "toggle.",
+                    ),
                 )
             )
             self.tool_switch = (
@@ -190,25 +178,19 @@ class LogPanel:
                         .classes("mono w-24")
                         .props("dense")
                     )
-                    ui.button(
-                        icon="open_in_new",
+                    theme.icon_button(
+                        icons.FETCH_BODY,
+                        "Fetch one headline event's full body from the job "
+                        "sidecar.",
                         on_click=self._show_ref,
-                    ).props("flat dense").tooltip(
-                        i18n.t(
-                            "Fetch one headline event's full body from the job "
-                            "sidecar.",
-                        ),
                     )
                 if download_fetcher is not None:
-                    ui.button(
-                        icon="download",
+                    theme.icon_button(
+                        icons.DOWNLOAD,
+                        "Download the full log as text.",
                         on_click=self._download,
-                    ).props("flat dense").tooltip(
-                        i18n.t("Download the full log as text."),
                     )
-        self.log = ui.column().classes(
-            "log-box log-panel-newest w-full h-[520px]",
-        )
+        self.log = ui.column().classes("log-box w-full")
 
     # ------------------------------------------------------------------ #
 
@@ -253,7 +235,7 @@ class LogPanel:
             return
         body = sanitize_event_message(detail.get("body") or "")
         ts = fmt_ts(detail)
-        with ui.dialog() as dialog, ui.card().classes("w-[900px] h-[70vh]"):
+        with ui.dialog() as dialog, ui.card().classes("sop-dialog w-[900px] h-[70vh]"):
             ui.label(
                 i18n.tr(
                     "Event #{ref} · {level} · {chars} chars · {ts}",
@@ -262,7 +244,7 @@ class LogPanel:
                     chars=f"{len(body):,}",
                     ts=ts,
                 ),
-            ).classes("text-xs text-[#8b949e]")
+            ).classes("text-xs sop-hint")
             with ui.scroll_area().classes("w-full flex-grow"):
                 with ui.column().classes("sop-markdown w-full"):
                     ui.markdown(body)

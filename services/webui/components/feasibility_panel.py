@@ -16,7 +16,7 @@ from pathlib import Path
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.webui import i18n
+from services.webui import i18n, icons, theme
 from services.webui.components.busy import CancellableCall, busy_buttons
 from services.webui.launch import save_and_apply_settings
 from services.webui.state import app_state
@@ -139,7 +139,7 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
     gate_exp = state_expansion(
         "feasibility.gates",
         i18n.t("Feasibility gates"),
-        icon="rule",
+        icon=icons.SECTION_GATES,
         # Proposals need attention: open on the first render that has them.
         # Afterwards the operator's toggle wins (the panel is inside a
         # @ui.refreshable section, so a rebuild must not fold it).
@@ -194,11 +194,11 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
         if drift:
             ui.label(
                 i18n.tr(
-                    "⚠ Protocol changed since these gates were saved: "
+                    "Protocol changed since these gates were saved: "
                     "{drift} — regenerate or fix the refs.",
                     drift="; ".join(drift),
                 ),
-            ).classes("sop-hint").style("color:var(--sop-warn)")
+            ).classes("sop-hint sop-tone-warn")
 
         pending_container = ui.column().classes("w-full gap-1")
 
@@ -211,11 +211,11 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
                     with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
                         ui.label(
                             i18n.tr(
-                                "⚠ {name} failed {n} consecutive run(s) — "
+                                "{name} failed {n} consecutive run(s) — "
                                 "mark it blocked?",
                                 name=name, n=streak,
                             ),
-                        ).classes("sop-meta grow").style("color:var(--sop-warn)")
+                        ).classes("sop-meta grow sop-tone-warn")
 
                         def _accept(_e, e_entry=entry, e_name=name) -> None:
                             for row in rows:
@@ -265,10 +265,12 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
 
         def _refresh_verdict() -> None:
             assessment = check_feasibility(gates_to_facts(rows, notes.value))
-            icon = "✅" if assessment.reachable else "🚫"
-            color = "var(--sop-ok)" if assessment.reachable else "var(--sop-bad)"
-            verdict_label.set_text(f"{icon} {assessment.reason}")
-            verdict_label.style(f"color: {color}")
+            reachable = assessment.reachable
+            verdict_label.set_text(assessment.reason)
+            verdict_label.classes(
+                remove="sop-tone-ok" if not reachable else "sop-tone-bad",
+                add="sop-tone-ok" if reachable else "sop-tone-bad",
+            )
             if assessment.required_gates is None:
                 gate_exp.set_text(
                     i18n.t("Feasibility gates — no gates recorded"),
@@ -277,8 +279,8 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
                 blocked_n = len(assessment.blocked_gates)
                 gate_exp.set_text(
                     i18n.tr(
-                        "Feasibility gates · {icon} {n} gate(s)",
-                        icon=icon, n=assessment.required_gates,
+                        "Feasibility gates · {n} gate(s)",
+                        n=assessment.required_gates,
                     )
                     + (i18n.tr(" · {n} blocked", n=blocked_n) if blocked_n else ""),
                 )
@@ -326,7 +328,7 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
                         check = row.get("check")
                         if isinstance(check, dict) and check.get("kind"):
                             ui.chip(
-                                f"⚙ {check.get('kind')}",
+                                str(check.get("kind")),
                             ).props("dense square outline").tooltip(
                                 i18n.tr(
                                     "Machine-checked gate (deterministic; the "
@@ -341,9 +343,11 @@ def render(workspace: Path, protocol_text: str | Callable[[], str] = "") -> None
                             _refresh_verdict()
                             _persist()
 
-                        ui.button(icon="delete", on_click=_remove).props(
-                            "flat dense",
-                        ).tooltip(i18n.t("Remove this gate"))
+                        theme.icon_button(
+                            icons.DELETE,
+                            "Remove this gate",
+                            on_click=_remove,
+                        )
 
         rows_container = ui.column().classes("w-full gap-2")
         _rebuild_rows()

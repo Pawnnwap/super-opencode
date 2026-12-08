@@ -124,11 +124,18 @@ def test_ready_button_is_the_only_hand_off_and_is_gated():
     body = src.split("def _ready_section")[1].split("\n# ──", 1)[0]
     assert '"Ready for Live Run!"' in body
     assert 'ui.navigate.to("/run")' in body
-    # Greyed out until every setup step and test is complete...
-    assert "button.set_enabled(False)" in body
     assert "_setup_blockers(" in body
-    # ...and the lock says what is missing instead of a silent no-op.
+    # The lock says what is missing instead of a silent no-op.
     assert "for item in blockers:" in body
+    # The gate is structural: the only live hand-off button is built inside the
+    # `else` of `if blockers:`, so a blocked setup cannot render one at all.
+    # (It used to be a second, disabled button behind an unreachable `if`.)
+    head, _, tail = body.partition("        else:\n")
+    assert head, "the ready section must branch on the blockers"
+    assert '"Ready for Live Run!"' not in head
+    assert 'ui.navigate.to("/run")' in tail
+    # Exactly one hand-off button: no disabled twin to keep in step.
+    assert body.count('"Ready for Live Run!"') == 1
 
 
 def test_ready_gate_covers_tests_protocol_access_and_drill():

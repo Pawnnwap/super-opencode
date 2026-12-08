@@ -1,8 +1,7 @@
 """Theme install and the shared left-drawer shell for every page.
 
 The visual system lives in :mod:`services.webui.theme`; this module only
-composes it into the two persistent chrome surfaces (rail + top bar) and keeps
-the old ``CUSTOM_CSS`` name working for callers that still reference it.
+composes it into the two persistent chrome surfaces (rail + top bar).
 """
 
 from __future__ import annotations
@@ -20,11 +19,8 @@ from services.jobs.job_states import (
     PILL_TONE_CLASS,
     STATE_CONTRACT,
 )
-from services.webui import i18n, theme
+from services.webui import i18n, icons, theme
 from services.webui.state import app_state
-
-# Kept as an alias: the stylesheet is a single source of truth in theme.py.
-CUSTOM_CSS = theme.CSS
 
 # Derived from the state contract instead of a hand-written table: the two
 # used to disagree (CANCELLED was painted as a failure here while the board
@@ -38,9 +34,9 @@ PILL_MAP = {
 }
 
 _PAGES = [
-    ("wizard", "Protocol Wizard", "edit_note"),
-    ("run", "Live Run", "bolt"),
-    ("harvest", "Harvester", "inventory_2"),
+    ("wizard", "Protocol Wizard", icons.PAGE_WIZARD),
+    ("run", "Live Run", icons.PAGE_RUN),
+    ("harvest", "Harvester", icons.PAGE_HARVEST),
 ]
 
 
@@ -126,10 +122,6 @@ def _count_states(rows: dict[str, dict], job_type: str) -> tuple[int, int]:
         elif state == "PENDING":
             pending += 1
     return running, pending
-
-
-def _queue_counts(job_manager, job_type: str) -> tuple[int, int]:
-    return _count_states(_store_snapshot(job_manager), job_type)
 
 
 # One shared, briefly-cached view of the whole store.
@@ -237,7 +229,7 @@ def _language_switch() -> None:
 
     options = {code: label for code, label in i18n.LANG_LABELS.items()}
     with ui.row().classes("items-center gap-1 flex-nowrap w-full"):
-        ui.icon("translate").style("color:var(--sop-text-3);font-size:15px")
+        ui.icon(icons.LANGUAGE).classes("sop-icon-muted")
         ui.select(
             options,
             value=i18n.current(),
@@ -245,11 +237,6 @@ def _language_switch() -> None:
         ).props("dense borderless").classes(
             "sop-lang mono text-xs grow",
         ).tooltip(i18n.t("Interface language"))
-
-
-def _has_active_jobs(job_manager) -> bool:
-    """Any run job queued or running right now (store read)."""
-    return bool(active_jobs(job_manager, "run"))
 
 
 async def render_shell(active: str, job_manager) -> None:
@@ -275,7 +262,7 @@ async def render_shell(active: str, job_manager) -> None:
     with drawer:
         with ui.row().classes("sop-brand w-full flex-nowrap"):
             with ui.element("div").classes("sop-brand__mark"):
-                ui.icon("terminal")
+                ui.icon(icons.BRAND)
             with ui.column().classes("gap-0 min-w-0"):
                 ui.label("opencode Supervisor").classes("sop-brand__name")
                 ui.label(i18n.t("run control")).classes("sop-brand__sub")
@@ -316,9 +303,7 @@ async def render_shell(active: str, job_manager) -> None:
                     ui.icon(icon)
                     ui.label(i18n.t(label)).classes("truncate")
                     if locked:
-                        ui.icon("lock").classes("text-sm").style(
-                            "color:#4d5769;margin-left:auto",
-                        )
+                        ui.icon(icons.LOCKED).classes("sop-icon-muted sop-nav__lock")
                     elif running or pending:
                         badges = []
                         if running:
@@ -350,11 +335,9 @@ async def render_shell(active: str, job_manager) -> None:
     model = app_state.get("opencode_model") or i18n.t("(no model)")
     judge = app_state.get("supervisor_model") or i18n.t("(no judge)")
     with ui.header().classes("sop-header items-center flex-nowrap"):
-        ui.button(icon="menu", on_click=drawer.toggle).props(
-            "flat dense round color=grey-4",
-        ).classes("mr-1").tooltip(i18n.t("Toggle navigation"))
+        theme.icon_button(icons.MENU, "Toggle navigation", on_click=drawer.toggle)
         with ui.row().classes("sop-header__where flex-nowrap min-w-0"):
-            ui.icon("folder_open")
+            ui.icon(icons.WORKSPACE)
             ui.label(where).classes("truncate").tooltip(
                 workspace_raw or i18n.t("No workspace set"),
             )
@@ -377,10 +360,13 @@ async def render_shell(active: str, job_manager) -> None:
                     f"<span>{escape(str(text))}</span></span>",
                 )
         ui.space()
+        # The one readiness signal in the chrome. The wizard and the run page
+        # have their own, contextual wording; none of them repeat this chip's
+        # text, so "can I launch?" is answered once per surface.
         if tests_ok:
             ui.html(
                 '<span class="chip chip--ok">'
-                f'{escape(i18n.t("✓ ready to launch"))}</span>',
+                f'{escape(i18n.t("ready to launch"))}</span>',
             )
         else:
             ui.html(
@@ -422,7 +408,14 @@ def render_startup_banner() -> None:
     if done == len(items):
         return
     failed = any(item["state"] == "failed" for item in items)
-    icons = {"running": "progress_activity", "done": "check", "failed": "close"}
+    state_icons = {
+        "running": icons.RUNNING,
+        "done": icons.DONE,
+        "failed": icons.BAD,
+    }
+    state_colors = {
+        "done": "var(--sop-ok)", "failed": "var(--sop-bad)",
+    }
     from services.webui.ui_state import state_expansion
 
     with state_expansion(
@@ -431,15 +424,13 @@ def render_startup_banner() -> None:
         # Bad news must never be buried: force it open the first time a task
         # fails, but never re-open (or re-close) a panel the operator set.
         default=failed,
-        icon="settings",
+        icon=icons.SECTION_STARTUP,
     ).classes("sop-fold sop-fold--dense").props("dense"):
         for item in items:
-            icon = icons.get(item["state"], "circle")
+            icon = state_icons.get(item["state"], icons.UNKNOWN)
             detail = item["detail"] or ""
-            color = {
-                "done": "var(--sop-ok)", "failed": "var(--sop-bad)",
-            }.get(item["state"], "var(--sop-text-3)")
+            color = state_colors.get(item["state"], "var(--sop-text-3)")
             with ui.row().classes("items-center gap-2 flex-nowrap w-full"):
-                ui.icon(icon).style(f"color:{color};font-size:15px")
+                ui.icon(icon).classes("sop-icon-muted").style(f"color:{color}")
                 ui.label(item["task"]).classes("sop-meta").style("min-width:150px")
                 ui.label(detail).classes("sop-hint truncate grow")

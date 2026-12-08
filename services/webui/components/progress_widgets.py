@@ -14,6 +14,11 @@ from services.webui.log_format import (
     regex_token_current,
 )
 
+# Token-usage severity, by fraction of the budget. The colour lives in a class
+# rather than a coloured emoji: an emoji cannot be themed, is announced as
+# "red circle" by a screen reader, and moves the baseline of the figure.
+_TOKEN_TONES = ((0.9, "bad"), (0.7, "warn"))
+
 
 class ProgressWidgets:
     """Breadcrumb + token bar that update element values (no rebuilds)."""
@@ -34,6 +39,7 @@ class ProgressWidgets:
                 "grow",
             )
             self.token_label = ui.label("").classes("sop-hint mono")
+        self._tone = ""
         # Nothing measured yet: an empty rail across the panel says nothing,
         # so the row appears with the first token figure.
         self.token_row.set_visibility(False)
@@ -57,15 +63,15 @@ class ProgressWidgets:
             beat = ""
             if isinstance(heartbeat_at, (int, float)) and heartbeat_at > 0:
                 age = max(0, int(time.time() - heartbeat_at))
-                beat = i18n.tr(" · 💓 {age}s ago", age=age)
+                beat = i18n.tr(" · heartbeat {age}s ago", age=age)
             step_count = sum(
                 1 for e in logs
                 if isinstance(e, dict) and e.get("level") in ("step", "phase_transition")
             )
             self.status_label.set_text(
-                i18n.t("🟢 Background process active")
+                i18n.t("running")
                 + beat
-                + i18n.tr(" · 🧭 {n}", n=step_count),
+                + i18n.tr(" · {n} step(s)", n=step_count),
             )
         else:
             self.status_label.set_text(
@@ -82,12 +88,19 @@ class ProgressWidgets:
                 current, fraction = fallback
 
         if current is not None and fraction is not None:
-            color = "🔴" if fraction > 0.9 else "🟡" if fraction > 0.7 else "🟢"
+            tone = next(
+                (name for limit, name in _TOKEN_TONES if fraction > limit), "ok",
+            )
+            if tone != self._tone:
+                self.token_label.classes(
+                    remove=f"sop-tone-{self._tone}" if self._tone else None,
+                    add=f"sop-tone-{tone}",
+                )
+                self._tone = tone
             self.token_row.set_visibility(True)
             self.token_bar.set_value(min(fraction, 1.0))
             self.token_label.set_text(
-                f"{color} "
-                + i18n.tr(
+                i18n.tr(
                     "{current} / {maximum} tokens",
                     current=f"{current:,}", maximum=f"{self.max_tokens:,}",
                 ),

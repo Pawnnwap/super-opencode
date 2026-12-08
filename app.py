@@ -293,40 +293,50 @@ def _open_job_folder(job_id: str):
     return {"ok": True}
 
 
-@ui.page("/")
-@ui.page("/wizard")
-async def wizard_page() -> None:
-    layout.apply_theme()
-    job_manager = get_job_manager()
-    await layout.render_shell("wizard", job_manager)
-    layout.render_startup_banner()
-    from services.webui.pages import wizard
+def _page(active: str, render):
+    """The shared page prologue: theme, shell, startup banner, then the page.
 
-    wizard.render()
+    Three route handlers were verbatim copies of these five lines; the only
+    thing that differed was which page module's render() ran.
+    """
 
+    async def handler(job_id: str = "") -> None:
+        layout.apply_theme()
+        job_manager = get_job_manager()
+        await layout.render_shell(active, job_manager)
+        layout.render_startup_banner()
+        result = render(job_id)
+        if hasattr(result, "__await__"):
+            await result
 
-@ui.page("/run")
-@ui.page("/run/{job_id}")
-async def run_page(job_id: str = "") -> None:
-    layout.apply_theme()
-    job_manager = get_job_manager()
-    await layout.render_shell("run", job_manager)
-    layout.render_startup_banner()
-    from services.webui.pages import run
-
-    await run.render(job_id=job_id)
+    return handler
 
 
-@ui.page("/harvest")
-@ui.page("/harvest/{job_id}")
-async def harvest_page(job_id: str = "") -> None:
-    layout.apply_theme()
-    job_manager = get_job_manager()
-    await layout.render_shell("harvest", job_manager)
-    layout.render_startup_banner()
-    from services.webui.pages import harvest
+wizard_page = _page(
+    "wizard",
+    lambda job_id: __import__(
+        "services.webui.pages.wizard", fromlist=["wizard"],
+    ).render(),
+)
+run_page = _page(
+    "run",
+    lambda job_id: __import__(
+        "services.webui.pages.run", fromlist=["run"],
+    ).render(job_id=job_id),
+)
+harvest_page = _page(
+    "harvest",
+    lambda job_id: __import__(
+        "services.webui.pages.harvest", fromlist=["harvest"],
+    ).render(job_id=job_id),
+)
 
-    await harvest.render(job_id=job_id)
+ui.page("/")(wizard_page)
+ui.page("/wizard")(wizard_page)
+ui.page("/run")(run_page)
+ui.page("/run/{job_id}")(run_page)
+ui.page("/harvest")(harvest_page)
+ui.page("/harvest/{job_id}")(harvest_page)
 
 
 app.on_startup(startup.launch_startup_tasks)

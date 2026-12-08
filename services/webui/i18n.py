@@ -39,7 +39,7 @@ _ZH: dict[str, str] = {
     "No workspace set": "未设置工作区",
     "missing": "缺失",
     "judge · {name}": "裁判 · {name}",
-    "✓ ready to launch": "✓ 可以启动",
+    "ready to launch": "可以启动",
     "tests pending": "测试未通过",
     "(no model)": "(未设置模型)",
     "(no judge)": "(未设置裁判)",
@@ -64,14 +64,8 @@ _ZH: dict[str, str] = {
     "Default (model default)": "默认（模型默认值）",
     "Thinking/reasoning level for real runs. The options come from the "
     "selected model's own metadata; Default uses the model default.": "真实运行时的思考/推理级别。选项来自所选模型自身的元数据；默认使用模型默认值。",
-    "Thinking/reasoning effort for real runs. Choose Default unless the "
-    "model documents these values.": "真实运行时的思考/推理强度。除非模型文档说明了这些取值，请选默认。",
     "Agent model ({engine})": "代理模型（{engine}）",
-    "(custom)": "（自定义）",
-    "Refresh models": "刷新模型",
-    "Fetch models": "获取模型",
     "Re-read the engine's model list.": "重新读取引擎的模型列表。",
-    "Read the engine's model list.": "读取引擎的模型列表。",
     "Pick from the engine's model list, or type to filter it; Enter keeps "
     "a typed id that is not listed.": "从引擎模型列表中选择，或输入以过滤列表；"
     "回车可保留列表中没有的模型 ID。",
@@ -159,13 +153,11 @@ _ZH: dict[str, str] = {
     "Testing… (agent up to ~60s)": "测试中…（代理最长约 60 秒）",
     "Connectivity test failed: {detail}": "连通性测试失败：{detail}",
     "{mark} {name}: {message}": "{mark} {name}：{message}",
-    "✅ Both connectivity tests passed — Live Run unlocked.": "✅ 两项连通性测试均通过 — 实时运行已解锁。",
-    "Run Tests": "运行测试",
+        "Run Tests": "运行测试",
     "Test {engine}": "测试 {engine}",
     "Test Supervisor": "测试主管",
     "both probes passed": "两项探测均通过",
     "probes not passed yet": "探测尚未通过",
-    "Both connectivity tests passed.": "两项连通性测试均已通过。",
     # ── Wizard: protocol editor ─────────────────────────────────────────
     "Protocol": "协议",
     "What the task is: context, objectives, boundaries": "任务是什么：背景、目标、边界",
@@ -194,8 +186,7 @@ _ZH: dict[str, str] = {
     "unlocked.": "{name} 已保存到 {workspace} — 下方「访问与保护」现已解锁。",
     "Refining protocol with AI… (the model reasons at length before "
     "answering)": "正在用 AI 完善协议…（模型会先长时间推理再作答）",
-    "Refining — {phase}… {reasoning} reasoning chars · {answer} answer "
-    "chars · {elapsed}s": "完善中 — {phase}… {reasoning} 字符推理 · {answer} 字符回答 · {elapsed} 秒",
+    "Refining — {phase}… {counts} · {elapsed}s": "完善中 — {phase}… {counts} · {elapsed} 秒",
     "reasoning": "推理中",
     "Gate check failed — auto-fix round {round}/{total}: {issues}": "关卡校验未通过 — 自动修复第 {round}/{total} 轮：{issues}",
     "Refine cancelled.": "完善已取消。",
@@ -218,8 +209,7 @@ _ZH: dict[str, str] = {
     "access_protection.json；配置文件会自动保护自身。",
     "Set a valid workspace path in Configuration first.": "请先在「配置」中设置有效的工作区路径。",
     "Starting…": "开始…",
-    "{phase} — {reasoning} reasoning chars · {answer} answer chars · "
-    "{elapsed}": "{phase} — {reasoning} 字符推理 · {answer} 字符回答 · {elapsed}",
+    "{reasoning} reasoning chars · {answer} answer chars": "{reasoning} 字符推理 · {answer} 字符回答",
     "waiting for the model": "等待模型响应",
     "writing answer": "撰写回答",
     "1/2 suggesting read-only directories (LLM) — waiting for the model": "1/2 正在建议只读目录（LLM）— 等待模型响应",
@@ -243,7 +233,6 @@ _ZH: dict[str, str] = {
     "Files the agent may not modify or delete. Saved in "
     "access_protection.json; its own config files are locked.": "代理不可修改或删除的文件。保存在 access_protection.json；"
     "自身的配置文件已锁定。",
-    "Set a valid workspace path first.": "请先设置有效的工作区路径。",
     "Add protected files (workspace scan)": "添加受保护文件（扫描工作区）",
     "No protected files.": "没有受保护文件。",
     "config · auto": "配置 · 自动",
@@ -272,14 +261,14 @@ _ZH: dict[str, str] = {
     "Glob patterns the agent must leave alone. Auto-saved on every edit.": "代理必须避开的 Glob 规则。每次编辑自动保存。",
     ".opencodeignore content": ".opencodeignore 内容",
     "auto-saved": "已自动保存",
-    "⚠ No saved protocol yet — write INPUT / TARGET / RESTRICTIONS in the "
+    "No saved protocol yet — write INPUT / TARGET / RESTRICTIONS in the "
     "Protocol section above, then click “Accept & Save”. The "
     "auto-generator reads the protocol from disk, so an unsaved draft is "
     "not visible to it.": "⚠ 还没有已保存的协议 — 请在上方「协议」区填写 INPUT / TARGET / "
     "RESTRICTIONS，然后点击“接受并保存”。自动生成器从磁盘读取协议，"
     "未保存的草稿对它不可见。",
-    "⚠ {name} is empty — fill in the Protocol section above and save it "
-    "before auto-generating access & protection.": "⚠ {name} 为空 — 请先在上方「协议」区填写并保存，再自动生成访问与保护。",
+    "{name} is empty — fill in the Protocol section above and save it "
+    "before auto-generating access & protection.": "{name} 为空 — 请先在上方「协议」区填写并保存，再自动生成访问与保护。",
     # ── Wizard: hand-off / stepper ──────────────────────────────────────
     "Configure": "配置",
     "Test": "测试",
@@ -295,7 +284,6 @@ _ZH: dict[str, str] = {
     "Setup complete — the run page is unlocked and reads this workspace "
     "and protocol.": "设置完成 — 运行页已解锁，将读取此工作区与协议。",
     "Ready for Live Run!": "前往实时运行！",
-    "unlocks automatically": "自动解锁",
     "Set a valid workspace path in Configuration.": "请先在「配置」中设置有效的工作区路径。",
     "no usable workspace path": "没有可用的工作区路径",
     "no {name} in {workspace}": "{workspace} 中没有 {name}",
@@ -309,9 +297,8 @@ _ZH: dict[str, str] = {
     "Launch against the saved protocol, watch the queue, open any task "
     "for its live stream.": "按已保存的协议启动，观察队列，打开任意任务查看实时流。",
     "Open Protocol Wizard": "打开协议向导",
-    "{name} ready in {workspace} — this launch reads it.": "{name} 已在 {workspace} 就绪 — 本次启动将读取它。",
-    "No protocol in this workspace — Live Run would have nothing to "
-    "execute.": "此工作区没有协议 — 实时运行没有可执行的内容。",
+    "No {name} in {workspace} — Live Run would have nothing to "
+    "execute.": "{workspace} 中没有 {name} — 实时运行没有可执行的内容。",
     "Start a task": "启动任务",
     "Protocol: {name} · one job per launch": "协议：{name} · 每次启动一个任务",
     "Launch is locked: {missing}. Browsing and opening finished tasks "
@@ -327,19 +314,11 @@ _ZH: dict[str, str] = {
     "protocol.md only": "仅 protocol.md",
     "Replica init": "副本初始化",
     "How each parallel instance's workspace is seeded.": "每个并行实例的工作区如何初始化。",
-    "{n} instance(s)": "{n} 个实例",
-    "plan rounds {n}": "计划轮数 {n}",
-    "occam {state}": "奥卡姆 {state}",
-    "skills {state}": "技能 {state}",
-    "init: {mode}": "初始化：{mode}",
     "on": "开",
     "off": "关",
     "Batch launched: {n} instance(s)": "已启动批次：{n} 个实例",
-    "Launch failed: {detail}": "启动失败：{detail}",
-    "disabled: {missing}": "不可用：{missing}",
     "Task Board": "任务板",
     "live · 1.5 s refresh": "实时 · 1.5 秒刷新",
-    "Task is running in the background.": "任务正在后台运行。",
     "Run job {id} not found.": "运行任务 {id} 未找到。",
     # ── Harvester page ──────────────────────────────────────────────────
     "Distil": "提炼",
@@ -379,9 +358,8 @@ _ZH: dict[str, str] = {
     "Harvest launched: {id} → {path}": "收割已启动：{id} → {path}",
     "Harvest Board": "收割板",
     "finished harvest jobs": "已结束的收割任务",
-    "Harvest is running in the background.": "收割正在后台运行。",
     "Harvest job {id} not found.": "收割任务 {id} 未找到。",
-    "⚠ no workspace": "⚠ 无工作区",
+    "no workspace": "无工作区",
     "batch {id}": "批次 {id}",
     "report {n}c": "报告 {n} 字符",
     # ── Board ───────────────────────────────────────────────────────────
@@ -416,9 +394,7 @@ _ZH: dict[str, str] = {
     "Harvested into {folder}": "已收割到 {folder}",
     "Stop this run": "停止本次运行",
     "Open the live screen": "打开实时界面",
-    "Remove this record": "删除此记录",
     "Delete this job record": "删除此任务记录",
-    "Open this workspace in the file manager": "在文件管理器中打开此工作区",
     "Open in the file manager": "在文件管理器中打开",
     "View": "查看",
     "Show more": "显示更多",
@@ -438,7 +414,7 @@ _ZH: dict[str, str] = {
     "Stop": "停止",
     "Back to board": "返回任务板",
     "Reload this page": "刷新此页面",
-    "Other active tasks": "其他活动任务",
+    "Switch task": "切换任务",
     "Started": "开始时间",
     "Engine": "引擎",
     "Model": "模型",
@@ -451,7 +427,6 @@ _ZH: dict[str, str] = {
     "Failure · {state}": "失败 · {state}",
     "No error event was recorded — open the full log below.": "没有记录到错误事件 — 请打开下方完整日志。",
     "Copy error": "复制错误",
-    "Open folder": "打开文件夹",
     "Launch again": "再次启动",
     "Report": "报告",
     "Harvest Summary": "收割摘要",
@@ -463,13 +438,12 @@ _ZH: dict[str, str] = {
     "Job {id} finished: {state}": "任务 {id} 已结束：{state}",
     "Job {id} state is unreadable ({n} consecutive failed reads) — use "
     "Refresh": "任务 {id} 状态无法读取（连续 {n} 次读取失败）— 请刷新",
-    " (auto-refreshing)": "（自动刷新中）",
     # ── Log panel ───────────────────────────────────────────────────────
     "Search logs…": "搜索日志…",
     "Agent speech": "代理发言",
     "Tool use": "工具调用",
-    "The agent's plain-text prose and reasoning summaries (💭 thoughts). "
-    "Tool I/O stays out; tool markers have their own toggle.": "代理的纯文本叙述与推理摘要（💭 思考）。工具 I/O 不在此列；"
+    "The agent's plain-text prose and reasoning summaries. "
+    "Tool I/O stays out; tool markers have their own toggle.": "代理的纯文本叙述与推理摘要。工具 I/O 不在此列；"
     "工具标记有独立开关。",
     "Shell / edit / mcp tool markers from the agent.": "代理的 Shell / 编辑 / MCP 工具标记。",
     "event #": "事件 #",
@@ -481,9 +455,9 @@ _ZH: dict[str, str] = {
     "Event #{ref} · {level} · {chars} chars · {ts}": "事件 #{ref} · {level} · {chars} 字符 · {ts}",
     "Close": "关闭",
     # ── Progress widgets ────────────────────────────────────────────────
-    "🟢 Background process active": "🟢 后台进程运行中",
-    " · 💓 {age}s ago": " · 💓 {age} 秒前",
-    " · 🧭 {n}": " · 🧭 {n}",
+    "running": "运行中",
+    " · heartbeat {age}s ago": " · 心跳 {age} 秒前",
+    " · {n} step(s)": " · {n} 步",
     "ended · {state}": "已结束 · {state}",
     "{current} / {maximum} tokens": "{current} / {maximum} tokens",
     # ── How-now panel ───────────────────────────────────────────────────
@@ -510,7 +484,7 @@ _ZH: dict[str, str] = {
     "blocked gate marks the goal unreachable before the run starts.": "每条验收标准一行：逐关说明 DONE 的含义。所有修改自动保存到 "
     "feasibility_facts.json；任何受阻关卡都会在运行开始前把目标标记为"
     "不可达。",
-    "Feasibility gates · {icon} {n} gate(s)": "可行性关卡 · {icon} {n} 个",
+    "Feasibility gates · {n} gate(s)": "可行性关卡 · {n} 个",
     " · {n} blocked": " · {n} 个受阻",
     "protocol draft — {n} numbered TARGET item(s)": "协议草稿 — {n} 个编号 TARGET 条目",
     "protocol draft (no numbered TARGET items detected)": "协议草稿（未检测到编号 TARGET 条目）",
@@ -519,9 +493,9 @@ _ZH: dict[str, str] = {
     "no protocol.md in this workspace yet": "此工作区还没有 protocol.md",
     "no prior-attempt artifacts": "无既往尝试产物",
     "In {workspace}: {gate}; prior-attempt evidence: {artifacts}.": "在 {workspace}：{gate}；既往尝试证据：{artifacts}。",
-    "⚠ Protocol changed since these gates were saved: {drift} — "
-    "regenerate or fix the refs.": "⚠ 协议在这些关卡保存后已变更：{drift} — 请重新生成或修正引用。",
-    "⚠ {name} failed {n} consecutive run(s) — mark it blocked?": "⚠ {name} 连续 {n} 次运行失败 — 标记为受阻？",
+    "Protocol changed since these gates were saved: {drift} — "
+    "regenerate or fix the refs.": "协议在这些关卡保存后已变更：{drift} — 请重新生成或修正引用。",
+    "{name} failed {n} consecutive run(s) — mark it blocked?": "{name} 连续 {n} 次运行失败 — 标记为受阻？",
     "Mark blocked": "标记受阻",
     "Dismiss": "忽略",
     "auto-saved (no gates — file cleared)": "已自动保存（无关卡 — 文件已清空）",

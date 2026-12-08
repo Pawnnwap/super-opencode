@@ -88,11 +88,11 @@ def require_workspace(
     raw = app_state.get("workspace") or ""
     if raw and Path(raw).exists():
         return Path(raw)
-    from services.webui import theme
+    from services.webui import icons, theme
 
     theme.page_header(page_title, subtitle, kicker=kicker)
     theme.empty_state(
-        "folder_off",
+        icons.EMPTY_NO_WORKSPACE,
         "No usable workspace",
         (
             "The saved path does not exist — deleted, moved, or on a drive that "
@@ -103,7 +103,7 @@ def require_workspace(
         ),
         detail=raw or i18n.t("(empty)"),
         action_label="Open Protocol Wizard",
-        action=lambda: ui.navigate.to("/"),
+        action=lambda: ui.navigate.to("/wizard"),
     )
     return None
 
@@ -114,7 +114,6 @@ def render_live_screen(
     *,
     job_type: str,
     base_path: str,
-    running_message: str,
     not_found_label: str,
 ) -> None:
     """Render one job's live screen, or the "not found" notice.
@@ -122,6 +121,7 @@ def render_live_screen(
     Both detail pages repeated this lookup/type check verbatim; the only
     differences are the arguments.
     """
+    from services.webui import icons
     from services.webui.components.live_screen import LiveJobScreen
 
     status = manager.get_job_summary(job_id)
@@ -129,7 +129,7 @@ def render_live_screen(
         from services.webui import theme
 
         theme.empty_state(
-            "search_off",
+            icons.EMPTY_NOT_FOUND,
             not_found_label,
             "The record may have been removed by retention, or the id in the "
             "address bar belongs to another job type.",
@@ -142,7 +142,6 @@ def render_live_screen(
         job_type=job_type,
         job_id=job_id,
         base_path=base_path,
-        running_message=running_message,
     ).render()
 
 

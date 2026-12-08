@@ -12,7 +12,7 @@ from nicegui import app as nicegui_app
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.webui import i18n, theme
+from services.webui import i18n, icons, theme
 from services.webui.components.busy import CancellableCall, busy_buttons
 from services.webui.launch import save_and_apply_settings
 from services.webui.state import app_state
@@ -237,6 +237,47 @@ def _workspace() -> Path | None:
     return None
 
 
+def _no_workspace_hint() -> None:
+    """The one "there is no workspace yet" line for panel bodies.
+
+    Three panels had this block byte-identical, and two more had near-copies
+    with different wording; the header chip and the run page's empty state
+    already say the same thing globally, so this stays a single quiet line.
+    """
+    theme.hint("Set a valid workspace path in Configuration first.")
+
+
+def _access_policy(workspace: Path, values: dict | None = None):
+    """The policy as a launch would build it.
+
+    Three places (the drill verdict, the blocker list and the step list) each
+    constructed this by hand. ``values`` is the settings mapping to read from:
+    the live panel passes ``None`` for current app state, while the blocker and
+    step lists pass the SAVED profile, because "is setup complete" must describe
+    what is on disk — not an edit the operator has not saved yet.
+    """
+    from supervisor.security.access_policy import AccessPolicy
+
+    source = app_state.as_mapping() if values is None else values
+
+    def _flag(key: str, default: bool) -> bool:
+        raw = source.get(key, default)
+        return default if raw is None else bool(raw)
+
+    def _items(key: str) -> list:
+        raw = source.get(key) or []
+        if isinstance(raw, str):
+            return [line.strip() for line in raw.splitlines() if line.strip()]
+        return list(raw)
+
+    return AccessPolicy(
+        workspace=workspace,
+        whitelist=tuple(Path(item) for item in _items("access_whitelist")),
+        enabled=_flag("access_policy_enabled", True),
+        strict_dynamic=_flag("access_policy_strict", False),
+    )
+
+
 def _profile_sync(workspace: Path, *, create: bool = False) -> dict:
     """The workspace profile is authoritative; seed it from settings if absent."""
     from supervisor.security.access_profile import (
@@ -294,6 +335,20 @@ def _profile_save(workspace: Path, *, configured: bool = False) -> None:
     # drill, which these edits change; the progress strip mirrors it.
     _ready_section.refresh()
     _stepper.refresh()
+
+
+def _stream_counts(reasoning: int, answer: int) -> str:
+    """The "{reasoning} reasoning chars · {answer} answer chars" clause.
+
+    Three streaming-status lines (auto-generate, refine, feasibility draft)
+    each spelled this out; the wording is pinned by the progress contract
+    tests, so it is stated once and each caller keeps its own framing.
+    """
+    return i18n.tr(
+        "{reasoning} reasoning chars · {answer} answer chars",
+        reasoning=f"{reasoning:,}",
+        answer=f"{answer:,}",
+    )
 
 
 def _section(
@@ -380,7 +435,7 @@ def _config_section() -> None:
         "Configuration",
         anchor="configuration",
         open_=True,
-        icon="key",
+        icon=icons.SECTION_CONFIG,
         caption="Credentials, workspace and the execution engine",
     ):
         theme.group_label("Credentials")
@@ -598,50 +653,72 @@ def _agent_models() -> list[str]:
     return []
 
 
-@ui.refreshable
-def _supervisor_model_field() -> None:
-    """Judge model combobox + fetch button, mirrored by the backup field."""
+def _model_field(
+    key: str,
+    label: str,
+    options: list[str],
+    *,
+    tooltip: str,
+    refresh: Callable,
+    refresh_label: str,
+    classes: str = "",
+    on_change: Callable | None = None,
+) -> None:
+    """A model combobox with its "re-read the list" button.
+
+    The judge and agent fields were two near-identical pairs, including two
+    copies of the same tooltip sentence and two copies of the same button.
+    """
     with ui.row().classes("items-end gap-1 flex-nowrap"):
         _bind_model_select(
-            "supervisor_model",
-            "Supervisor (judge) model",
-            _supervisor_models(),
-            on_change=lambda _value: _on_supervisor_model_change(),
-            tooltip=(
-                "Pick from the judge endpoint's model list, or type to "
-                "filter it; Enter keeps a typed id that is not listed."
-            ),
+            key,
+            label,
+            options,
+            classes=classes,
+            on_change=on_change,
+            tooltip=tooltip,
         )
-        refresh = ui.button(
-            icon="sync",
-            on_click=lambda: _refresh_supervisor_models(refresh),
-        ).props("flat dense").tooltip(
-            i18n.t("Re-read the judge endpoint's model list."),
+        button = theme.icon_button(
+            icons.REFRESH,
+            refresh_label,
+            on_click=lambda: refresh(button),
         )
+
+
+@ui.refreshable
+def _supervisor_model_field() -> None:
+    """Judge model combobox + fetch button."""
+    _model_field(
+        "supervisor_model",
+        "Supervisor (judge) model",
+        _supervisor_models(),
+        tooltip=(
+            "Pick from the judge endpoint's model list, or type to "
+            "filter it; Enter keeps a typed id that is not listed."
+        ),
+        refresh=_refresh_supervisor_models,
+        refresh_label="Re-read the judge endpoint's model list.",
+        on_change=lambda _value: _on_supervisor_model_change(),
+    )
 
 
 @ui.refreshable
 def _agent_model_field() -> None:
     """Agent model combobox (engine list, typed ids accepted) + refresh."""
     engine = (app_state.get("engine") or "opencode").strip().lower()
-    with ui.row().classes("items-end gap-1 flex-nowrap"):
-        _bind_model_select(
-            "opencode_model",
-            i18n.tr("Agent model ({engine})", engine=engine),
-            _agent_models(),
-            classes="w-96 mono",
-            on_change=_set_model,
-            tooltip=(
-                "Pick from the engine's model list, or type to filter it; "
-                "Enter keeps a typed id that is not listed."
-            ),
-        )
-        refresh = ui.button(
-            icon="sync",
-            on_click=lambda: _refresh_models(refresh),
-        ).props("flat dense").tooltip(
-            i18n.t("Re-read the engine's model list."),
-        )
+    _model_field(
+        "opencode_model",
+        i18n.tr("Agent model ({engine})", engine=engine),
+        _agent_models(),
+        classes="w-96 mono",
+        tooltip=(
+            "Pick from the engine's model list, or type to filter it; "
+            "Enter keeps a typed id that is not listed."
+        ),
+        refresh=_refresh_models,
+        refresh_label="Re-read the engine's model list.",
+        on_change=_set_model,
+    )
 
 
 @ui.refreshable
@@ -681,7 +758,7 @@ def _advanced_section() -> None:
     engine = (app_state.get("engine") or "opencode").strip().lower()
     with _section(
         "Advanced settings",
-        icon="tune",
+        icon=icons.SECTION_ADVANCED,
         caption="Not needed for a normal run — models, arbiter, limits",
     ):
         theme.group_label("Models & reasoning")
@@ -1032,7 +1109,7 @@ def _protection_section() -> None:
     with _section(
         "Access & Protection",
         anchor="access",
-        icon="shield",
+        icon=icons.SECTION_PROTECT,
         caption="Read-only paths, protected files, ignore list",
     ):
         theme.hint(
@@ -1089,15 +1166,10 @@ def _protection_section() -> None:
                 def _live(phase: str, content: int, reasoning: int) -> None:
                     # Called from the io_bound worker thread; NiceGUI queues
                     # the update onto this client's loop.
-                    detail = i18n.tr(
-                        "{phase} — {reasoning} reasoning chars · "
-                        "{answer} answer chars · {elapsed}",
-                        phase=phase,
-                        reasoning=f"{reasoning:,}",
-                        answer=f"{content:,}",
-                        elapsed=_elapsed(),
+                    status.set_text(
+                        f"{phase} — {_stream_counts(reasoning, content)} · "
+                        + _elapsed()
                     )
-                    status.set_text(detail)
                     status.update()
 
                 def _on_phase(note: str) -> None:
@@ -1254,9 +1326,7 @@ def _protected_section() -> None:
         )
         workspace = _workspace()
         if not workspace:
-            ui.label(
-                i18n.t("Set a valid workspace path first."),
-            ).classes("sop-hint")
+            _no_workspace_hint()
             return
         add_select = ui.select(
             [],
@@ -1305,21 +1375,18 @@ def _refresh_chips(protected: list[str], container) -> None:
             with ui.row().classes(
                 "items-center gap-2 flex-nowrap w-full sop-listrow",
             ):
-                ui.icon("lock").style("color:var(--sop-warn);font-size:15px")
-                ui.label(path).classes("mono text-xs").style(
-                    "color:var(--sop-text-2)",
-                )
+                ui.icon(icons.LOCKED).classes("sop-icon-muted sop-tone-warn")
+                ui.label(path).classes("mono text-xs sop-hint grow truncate")
                 if auto:
                     ui.html(
                         f'<span class="chip">{escape(i18n.t("config · auto"))}</span>',
                     )
                 else:
                     ui.space()
-                    ui.button(
-                        icon="close",
+                    theme.icon_button(
+                        icons.REMOVE,
+                        "Stop protecting this file",
                         on_click=lambda p=path: _remove_protected(p, container),
-                    ).props("flat dense").tooltip(
-                        i18n.t("Stop protecting this file"),
                     )
 
 
@@ -1351,9 +1418,7 @@ def _access_section() -> None:
         )
         workspace = _workspace()
         if not workspace:
-            ui.label(
-                i18n.t("Set a valid workspace path first."),
-            ).classes("sop-hint")
+            _no_workspace_hint()
             return
 
         def _persist() -> None:
@@ -1415,21 +1480,16 @@ def _access_section() -> None:
                 with ui.row().classes(
                     "items-center gap-2 flex-nowrap w-full sop-listrow",
                 ):
-                    ui.icon("visibility").style(
-                        "color:var(--sop-accent-2);font-size:15px",
-                    )
-                    ui.label(entry).classes("mono text-xs grow truncate").style(
-                        "color:var(--sop-text-2)",
-                    )
+                    ui.icon(icons.READ_ONLY).classes("sop-icon-accent")
+                    ui.label(entry).classes("mono text-xs sop-hint grow truncate")
                     ui.html(
                         '<span class="chip chip--accent">'
                         f"{escape(i18n.t('read-only'))}</span>",
                     )
-                    ui.button(
-                        icon="close",
+                    theme.icon_button(
+                        icons.REMOVE,
+                        "Remove from the whitelist",
                         on_click=lambda e=entry: _remove_whitelist(e),
-                    ).props("flat dense").tooltip(
-                        i18n.t("Remove from the whitelist"),
                     )
 
         chips()
@@ -1438,14 +1498,7 @@ def _access_section() -> None:
         def _drill_verdict() -> None:
             # Deterministic and cheap: never a button, and re-run on every
             # whitelist/policy change so the verdict is always current.
-            from supervisor.security.access_policy import AccessPolicy
-
-            policy = AccessPolicy(
-                workspace=workspace,
-                whitelist=tuple(Path(item) for item in _list_str("access_whitelist")),
-                enabled=bool(app_state.get("access_policy_enabled", True)),
-                strict_dynamic=bool(app_state.get("access_policy_strict", False)),
-            )
+            policy = _access_policy(workspace)
             # Verified via canary check: run_policy_drill(workspace, policy)
             report = _run_policy_drill_cached(workspace, policy)
             theme.notice(
@@ -1457,8 +1510,8 @@ def _access_section() -> None:
             )
             if not report.ok:
                 ui.label(report.fail_text()).classes(
-                    "text-xs mono whitespace-pre-wrap",
-                ).style("color:var(--sop-bad)")
+                    "text-xs mono whitespace-pre-wrap sop-tone-bad",
+                )
 
         _drill_verdict()
 
@@ -1503,14 +1556,14 @@ def _protocol_ready(workspace: Path) -> tuple[bool, str]:
         # after translating, so the whole line can be Chinese while the
         # contract tests keep matching the English source text.
         return False, (
-            "⚠ No saved protocol yet — write INPUT / TARGET / RESTRICTIONS in "
+            "No saved protocol yet — write INPUT / TARGET / RESTRICTIONS in "
             "the Protocol section above, then click “Accept & Save”. The "
             "auto-generator reads the protocol from disk, so an unsaved draft "
             "is not visible to it."
         )
     if not _protocol_text(workspace).strip():
         return False, (
-            "⚠ {name} is empty — fill in the Protocol section above and save "
+            "{name} is empty — fill in the Protocol section above and save "
             "it before auto-generating access & protection."
         )
     return True, ""
@@ -1551,9 +1604,7 @@ def _ignore_section() -> None:
         )
         workspace = _workspace()
         if not workspace:
-            ui.label(
-                i18n.t("Set a valid workspace path first."),
-            ).classes("sop-hint")
+            _no_workspace_hint()
             return
 
         ignore_path = workspace / IGNORE_FILE
@@ -1632,20 +1683,22 @@ def _connectivity_section() -> None:
     # reloads the whole page (see _set_engine).
     # Not collapsible: the first-run flow is "configure the LLM, then prove
     # it", so the buttons sit on the page right below the config.
-    def _head() -> None:
-        ui.label(i18n.t("Connectivity Tests")).classes("sop-panel__title")
-        ui.label(
-            i18n.t(
-                "Two probes: the agent engine and the judge model. Both must "
-                "pass before Live Run unlocks.",
-            ),
-        ).classes("sop-panel__sub")
-
-    with theme.panel(icon="cable", head=_head, anchor="connectivity"):
+    with theme.panel(
+        "Connectivity Tests",
+        icon=icons.SECTION_CONNECTIVITY,
+        subtitle=(
+            "Two probes: the agent engine and the judge model. Both must "
+            "pass before Live Run unlocks."
+        ),
+        anchor="connectivity",
+    ):
         engine = app_state.get("engine") or "opencode"
         with ui.row().classes("items-center gap-3 flex-wrap"):
+            # Empty until a probe actually runs: the chip beside the buttons
+            # already says whether the probes passed, and a third statement of
+            # the same fact (this label, the chip, the header chip) is what
+            # made a healthy page look busy.
             status = ui.label("").classes("sop-meta grow whitespace-pre-line")
-            _refresh_status(status)
 
         async def _run(kind: str) -> None:
             if not (app_state.get("workspace") or "").strip():
@@ -1697,7 +1750,7 @@ def _connectivity_section() -> None:
                     "\n".join(
                         i18n.tr(
                             "{mark} {name}: {message}",
-                            mark="✅" if ok else "❌",
+                            mark=icons.LOG_MARKERS["success" if ok else "error"],
                             name=name,
                             message=message[:140],
                         )
@@ -1709,14 +1762,6 @@ def _connectivity_section() -> None:
                 from services.webui import probes
 
                 probes.record(app_state.tests_ok(), app_state.as_mapping())
-                if app_state.tests_ok():
-                    status.set_text(
-                        status.text
-                        + "\n"
-                        + i18n.t(
-                            "✅ Both connectivity tests passed — Live Run unlocked.",
-                        ),
-                    )
                 # The hand-off button at the page bottom is gated on these
                 # results, so it must re-evaluate as soon as they change.
                 _ready_section.refresh()
@@ -1730,17 +1775,19 @@ def _connectivity_section() -> None:
                 ).props(
                     "color=primary",
                 ),
-                ui.button(
+                theme.outline_button(
                     i18n.tr("Test {engine}", engine=engine),
                     on_click=lambda: _run("agent"),
-                ).props(
-                    "outline color=none",
+                    dense=False,
                 ),
-                ui.button(
-                    i18n.t("Test Supervisor"),
+                theme.outline_button(
+                    "Test Supervisor",
                     on_click=lambda: _run("supervisor"),
-                ).props("outline color=none"),
+                    dense=False,
+                ),
             ]
+            # The one readiness statement inside this section. The header chip
+            # says the same thing globally; neither repeats the other's text.
             if app_state.tests_ok():
                 ui.html(
                     '<span class="chip chip--ok">'
@@ -1754,8 +1801,13 @@ def _connectivity_section() -> None:
 
 
 def _refresh_status(label) -> None:
-    if app_state.tests_ok():
-        label.set_text(i18n.t("Both connectivity tests passed."))
+    """Idle text for the probe result label.
+
+    Empty when the probes have not run in this session: the chip beside the
+    buttons is the state, and a label that restates it is noise. Kept as a
+    function because the run path and the render path both reach for it.
+    """
+    label.set_text("")
 
 
 # ── Protocol editor + refine flow ─────────────────────────────────────────────
@@ -1769,13 +1821,26 @@ def _compose_protocol(sections: dict[str, str]) -> str:
     )
 
 
-def _quality_score(value: float) -> tuple[str, str]:
-    """(tone, colour) for a 0..1 completeness score."""
+_TONES = ("ok", "warn", "bad")
+
+
+def _quality_tone(value: float) -> str:
+    """The tone of a 0..1 completeness score."""
     if value >= 0.8:
-        return "ok", "var(--sop-ok)"
+        return "ok"
     if value >= 0.5:
-        return "warn", "var(--sop-warn)"
-    return "bad", "var(--sop-bad)"
+        return "warn"
+    return "bad"
+
+
+def _set_tone(label, tone: str) -> None:
+    """Recolour a label through the shared tone classes, never an inline colour.
+
+    The old inline ``style(color)`` fought the stylesheet and meant a fourth
+    definition of "warning yellow" lived in this file.
+    """
+    stale = [f"sop-tone-{name}" for name in _TONES if name != tone]
+    label.classes(remove=" ".join(stale)).classes(add=f"sop-tone-{tone}")
 
 
 def _update_quality(labels: dict, sections: dict[str, str]) -> None:
@@ -1799,21 +1864,24 @@ def _update_quality(labels: dict, sections: dict[str, str]) -> None:
         "restrictions": analysis.restrictions_score.overall,
     }
     for key, value in scores.items():
-        _tone, color = _quality_score(float(value))
         label = labels.get(key)
         if label is None:
             continue
         label.set_text(f"{value:.0%}")
-        label.style(f"color:{color}")
+        _set_tone(label, _quality_tone(float(value)))
     issue_label = labels.get("issues")
     if issue_label is not None:
         count = len(analysis.issues)
         issue_label.set_text(
             i18n.tr("{n} issue(s)", n=count) if count else i18n.t("no issues"),
         )
-        issue_label.style(
-            "color:" + ("var(--sop-warn)" if count else "var(--sop-text-3)"),
-        )
+        if count:
+            _set_tone(issue_label, "warn")
+        else:
+            # No tone at all: the label falls back to its own muted colour.
+            issue_label.classes(
+                remove=" ".join(f"sop-tone-{name}" for name in _TONES),
+            )
 
 
 @ui.refreshable
@@ -1825,7 +1893,7 @@ def _protocol_section() -> None:
         "Protocol",
         anchor="protocol",
         open_=True,
-        icon="description",
+        icon=icons.SECTION_PROTOCOL,
         caption="What the task is: context, objectives, boundaries",
     ):
         workspace = _workspace()
@@ -2038,11 +2106,9 @@ async def _refine(
                 )
                 status.set_text(
                     i18n.tr(
-                        "Refining — {phase}… {reasoning} reasoning chars · "
-                        "{answer} answer chars · {elapsed}s",
+                        "Refining — {phase}… {counts} · {elapsed}s",
                         phase=phase,
-                        reasoning=f"{reasoning_chars:,}",
-                        answer=f"{content_chars:,}",
+                        counts=_stream_counts(reasoning_chars, content_chars),
                         elapsed=f"{time.monotonic() - started:.0f}",
                     ),
                 )
@@ -2125,7 +2191,6 @@ async def _refine(
 
 def _setup_blockers(workspace: Path | None) -> list[str]:
     """What still stands between the operator and Live Run, in setup order."""
-    from supervisor.security.access_policy import AccessPolicy
     from supervisor.security.access_profile import load_profile
 
     if workspace is None:
@@ -2141,12 +2206,7 @@ def _setup_blockers(workspace: Path | None) -> list[str]:
         blockers.append(
             "Access & Protection: auto-generate it, or edit it by hand.",
         )
-    policy = AccessPolicy(
-        workspace=workspace,
-        whitelist=tuple(Path(item) for item in (profile.get("access_whitelist") or [])),
-        enabled=bool(profile.get("access_policy_enabled", True)),
-        strict_dynamic=bool(profile.get("access_policy_strict", False)),
-    )
+    policy = _access_policy(workspace, profile)
     # Verified via canary check: run_policy_drill(workspace, policy)
     report = _run_policy_drill_cached(workspace, policy)
     if not report.ok:
@@ -2165,7 +2225,6 @@ def _setup_steps(workspace: Path | None) -> list[tuple[str, bool]]:
     One source for both the progress strip and the hand-off checklist, so the
     two can never disagree about what "done" means.
     """
-    from supervisor.security.access_policy import AccessPolicy
     from supervisor.security.access_profile import load_profile
 
     configured = (
@@ -2177,14 +2236,7 @@ def _setup_steps(workspace: Path | None) -> list[tuple[str, bool]]:
     access_ok = False
     if workspace is not None:
         profile = load_profile(workspace)
-        policy = AccessPolicy(
-            workspace=workspace,
-            whitelist=tuple(
-                Path(item) for item in (profile.get("access_whitelist") or [])
-            ),
-            enabled=bool(profile.get("access_policy_enabled", True)),
-            strict_dynamic=bool(profile.get("access_policy_strict", False)),
-        )
+        policy = _access_policy(workspace, profile)
         drill_ok = _run_policy_drill_cached(workspace, policy).ok
         access_ok = bool(profile.get("access_configured")) and drill_ok
     tested = app_state.tests_ok()
@@ -2214,12 +2266,15 @@ def _stepper() -> None:
     )
     with ui.row().classes("sop-steps"):
         for index, (label, done, anchor) in enumerate(steps):
-            state = "done" if done else ("current" if index == current else "todo")
+            # "todo" has no rule of its own: the base .sop-step already is the
+            # not-yet-reached look, so emitting the modifier only added a class
+            # the stylesheet never defined.
+            state = "done" if done else ("current" if index == current else "")
             # A real link, not a styled div: clickable, focusable, and it works
             # with the keyboard and the browser's own history.
             link = (
                 ui.element("a")
-                .classes(f"sop-step sop-step--{state}")
+                .classes(f"sop-step sop-step--{state}".rstrip("-"))
                 .props(
                     f'href="#{anchor}" aria-label="{escape(i18n.t(label))}"',
                 )
@@ -2231,7 +2286,7 @@ def _stepper() -> None:
                     # A check mark, not a green number: colour alone left done
                     # and current indistinguishable for colour-blind users.
                     with ui.element("div").classes("sop-step__num"):
-                        ui.icon("check").style("font-size:14px")
+                        ui.icon(icons.DONE)
                 else:
                     ui.label(str(index + 1)).classes("sop-step__num")
                 ui.label(i18n.t(label)).classes("sop-step__label")
@@ -2241,12 +2296,10 @@ def _stepper() -> None:
     with ui.row().classes("sop-next"):
         if blockers:
             ui.label(i18n.t("Next")).classes("sop-kicker")
-            ui.icon("arrow_right_alt").style(
-                "color:var(--sop-accent-2);font-size:16px",
-            )
+            ui.icon(icons.NEXT).classes("sop-icon-accent")
             ui.label(i18n.ts(blockers[0])).classes("sop-meta")
         else:
-            ui.icon("check_circle").style("color:var(--sop-ok);font-size:15px")
+            ui.icon(icons.OK).classes("sop-icon-muted sop-tone-ok")
             ui.label(
                 i18n.t("Setup complete — hand off to Live Run at the bottom."),
             ).classes(
@@ -2276,7 +2329,7 @@ def _ready_section() -> None:
     with (
         theme.panel(
             "Hand-off",
-            icon="rocket_launch",
+            icon=icons.LAUNCH,
             tone="" if blockers else "quiet",
             anchor="handoff",
             subtitle=(
@@ -2299,9 +2352,7 @@ def _ready_section() -> None:
             )
             for item in blockers:
                 with ui.row().classes("items-start gap-2 flex-nowrap"):
-                    ui.icon("radio_button_unchecked").style(
-                        "color:var(--sop-warn);font-size:14px;margin-top:2px",
-                    )
+                    ui.icon(icons.TODO).classes("sop-icon-muted sop-tone-warn")
                     ui.label(i18n.ts(item)).classes("sop-meta")
         else:
             theme.notice(
@@ -2310,22 +2361,13 @@ def _ready_section() -> None:
                 "this workspace and protocol.",
             )
             with ui.column().classes("items-end gap-1"):
-                if blockers:
-                    # An outline, not a dimmed primary: "not yet" must not
-                    # look like "nearly".
-                    button = ui.button(
-                        i18n.t("Ready for Live Run!"),
-                        on_click=lambda: ui.navigate.to("/run"),
-                    ).props("outline color=none size=lg")
-                    button.set_enabled(False)
-                    ui.label(
-                        i18n.t("unlocks automatically"),
-                    ).classes("sop-hint")
-                else:
-                    button = ui.button(
-                        i18n.t("Ready for Live Run!"),
-                        on_click=lambda: ui.navigate.to("/run"),
-                    ).props("color=primary size=lg")
+                # Only the unlocked button exists: the outline "not yet"
+                # variant sat inside this else-branch behind a second
+                # `if blockers` that could never be true.
+                ui.button(
+                    i18n.t("Ready for Live Run!"),
+                    on_click=lambda: ui.navigate.to("/run"),
+                ).props("color=primary size=lg")
 
 
 # ── Page entry ────────────────────────────────────────────────────────────────

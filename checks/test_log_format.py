@@ -197,7 +197,13 @@ def test_agent_thought_renders_under_the_agent_speech_toggle():
     source = (
         repo / "services" / "webui" / "components" / "log_panel.py"
     ).read_text(encoding="utf-8")
+    icons_source = (
+        repo / "services" / "webui" / "icons.py"
+    ).read_text(encoding="utf-8")
 
     assert '"agent_thought"' in source
     assert 'hidden.add("agent_thought")' in source
-    assert "💭" in source
+    # The block header is a text marker in the shared vocabulary, not an emoji:
+    # a screen reader read the emoji set out as "red circle" / "wrench".
+    assert '"agent_thought": "AGENT THOUGHT"' in icons_source
+    assert "💭" not in source

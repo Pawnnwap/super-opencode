@@ -9,7 +9,8 @@ from nicegui import run as nicegui_run
 from nicegui import ui
 
 from services.jobs.job_states import ACTIVE_JOB_STATES
-from services.webui import i18n, theme
+from services.webui import i18n, icons, theme
+from services.webui.components.kit import open_folder_button, workspace_glyph
 from services.webui.components.log_panel import LogPanel, TailStrip
 from services.webui.components.progress_widgets import ProgressWidgets
 from services.webui.layout import format_status_pill
@@ -36,13 +37,11 @@ class LiveJobScreen:
         job_type: str,
         job_id: str,
         base_path: str,
-        running_message: str,
     ):
         self.job_manager = job_manager
         self.job_type = job_type
         self.job_id = job_id
         self.base_path = base_path
-        self.running_message = running_message
         # Harvest jobs have no code/test/review pipeline to show.
         self.show_phase = job_type != "harvest"
         self.max_tokens = int(app_state.get("max_tokens") or 150000)
@@ -59,8 +58,10 @@ class LiveJobScreen:
         # history stays on disk (max_logs=None) for the download button.
         status = self.job_manager.get_job_status(self.job_id, max_logs=2000)
         if not status:
+            # Unreachable in practice: render_live_screen resolves the summary
+            # and the job type first and renders the not-found state itself.
             theme.empty_state(
-                "search_off",
+                icons.EMPTY_NOT_FOUND,
                 i18n.tr("Job {id} not found.", id=self.job_id),
                 "It may have been removed by retention. The board lists every "
                 "task still in the store.",
@@ -80,15 +81,15 @@ class LiveJobScreen:
         self.report_slot = ui.column().classes("w-full")
 
         with ui.row().classes("w-full gap-4 flex-nowrap items-start"):
-            with ui.column().classes("grow gap-3").style("flex:2 1 0;min-width:0"):
-                with theme.panel("Progress", icon="timeline"):
+            with ui.column().classes("sop-pane"):
+                with theme.panel("Progress", icon=icons.SECTION_PROGRESS):
                     self.progress = ProgressWidgets(
                         self.max_tokens,
                         show_phase=self.show_phase,
                     )
                 with theme.panel(
                     "Latest",
-                    icon="bolt",
+                    icon=icons.SECTION_LATEST,
                     subtitle="newest events, one line each",
                 ):
                     self.tail = TailStrip(keep=5)
@@ -97,35 +98,29 @@ class LiveJobScreen:
                 with state_expansion(
                     f"job.{self.job_type}.fulllog",
                     i18n.t("Full log"),
-                    icon="receipt_long",
+                    icon=icons.SECTION_FULL_LOG,
                 ).classes("sop-fold"):
                     self.log_panel = LogPanel(
                         detail_fetcher=self._fetch_event_detail,
                         download_fetcher=self._fetch_full_logs,
                     )
-            with (
-                ui.column()
-                .classes("gap-3")
-                .style(
-                    "flex:1 1 280px;min-width:260px;max-width:360px",
-                )
-            ):
+            with ui.column().classes("sop-pane sop-pane--side"):
                 self._render_details(status)
 
-        self.progress.update(safe_logs(status), state, status.get("heartbeat_at"))
-        self.tail.update(safe_logs(status))
-        self.log_panel.update(safe_logs(status))
+        self._update_widgets(status, state)
 
         if state in ACTIVE_JOB_STATES:
-            ui.label(
-                i18n.t(self.running_message) + i18n.t(" (auto-refreshing)"),
-            ).classes(
-                "sop-hint",
-            )
             self.timer = ui.timer(2.0, self.tick)
         else:
             self._render_failure(status)
             self._render_report(status)
+
+    def _update_widgets(self, status: dict, state: str) -> None:
+        """Push one status snapshot into the three live widgets."""
+        logs = safe_logs(status)
+        self.progress.update(logs, state, status.get("heartbeat_at"))
+        self.tail.update(logs)
+        self.log_panel.update(logs)
 
     # ------------------------------------------------------------------ #
 
@@ -162,10 +157,7 @@ class LiveJobScreen:
             return
         self._read_failures = 0
         state = status.get("state", "UNKNOWN")
-        logs = safe_logs(status)
-        self.progress.update(logs, state, status.get("heartbeat_at"))
-        self.tail.update(logs)
-        self.log_panel.update(logs)
+        self._update_widgets(status, state)
         self.state_pill.set_content(format_status_pill(state))
         if state not in ACTIVE_JOB_STATES:
             self.timer.active = False
@@ -202,9 +194,7 @@ class LiveJobScreen:
                     else i18n.t("Harvest job"),
                 ).classes("sop-kicker")
                 with ui.row().classes("items-center gap-3 flex-nowrap"):
-                    ui.label(self.job_id).classes("sop-h1 mono").style(
-                        "font-size:22px;letter-spacing:-0.02em",
-                    )
+                    ui.label(self.job_id).classes("sop-h1 sop-h1--id mono")
                     self.state_pill = ui.html(format_status_pill(state))
             ui.space()
             with ui.row().classes("items-center gap-2 flex-nowrap"):
@@ -214,31 +204,24 @@ class LiveJobScreen:
                         on_click=lambda: self._stop(),
                     ).props("color=red")
                 else:
-                    ui.button(
-                        i18n.t("Back to board"),
+                    theme.outline_button(
+                        "Back to board",
                         on_click=lambda: ui.navigate.to(self.base_path),
-                    ).props("outline color=none")
-                ui.button(
-                    icon="refresh",
+                        dense=False,
+                    )
+                theme.icon_button(
+                    icons.REFRESH,
+                    "Reload this page",
                     on_click=lambda: ui.run_javascript("location.reload()"),
-                ).props("flat").tooltip(i18n.t("Reload this page"))
+                )
         if workspace:
             with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
-                ui.icon("folder").style(
-                    "color:var(--sop-text-3);font-size:15px",
-                )
-                ui.label(workspace).classes("mono text-xs truncate").style(
-                    "color:var(--sop-text-3)",
-                )
+                workspace_glyph()
+                ui.label(workspace).classes("mono text-xs sop-listrow__meta truncate")
                 if Path(workspace).is_dir():
                     # Same reveal path as the board's card: the server resolves
                     # the folder from the job record, never from the request.
-                    ui.button(
-                        icon="folder_open",
-                        on_click=lambda _e, j=self.job_id: ui.run_javascript(
-                            f"fetch('/jobs/{j}/open-folder', {{method: 'POST'}})",
-                        ),
-                    ).props("flat dense").tooltip(i18n.t("Open in the file manager"))
+                    open_folder_button(self.job_id)
 
     def _render_switcher(self, status: dict, state: str) -> None:
         # Summaries only (no logs) and read ONCE per job: this widget used to
@@ -277,11 +260,11 @@ class LiveJobScreen:
             ),
         )
         with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
-            ui.icon("swap_horiz").style("color:var(--sop-text-3);font-size:15px")
+            ui.icon(icons.SWITCH_JOB).classes("sop-icon-muted")
             ui.select(
                 ordered,
                 value=self.job_id if self.job_id in ordered else ordered[0],
-                label=i18n.t("Other active tasks"),
+                label=i18n.t("Switch task"),
                 on_change=lambda e: ui.navigate.to(f"{self.base_path}/{e.value}"),
             ).classes("w-96 mono")
 
@@ -331,17 +314,8 @@ class LiveJobScreen:
 
         # Only the label and the two sentinel values go through the table;
         # the data (model ids, paths, engine names) passes through untouched.
-        with theme.panel("Details", icon="info"):
-            for key, value in rows:
-                with ui.row().classes(
-                    "w-full items-baseline gap-2 flex-nowrap",
-                ):
-                    ui.label(i18n.t(key)).classes("sop-hint").style(
-                        "width:96px;flex:none",
-                    )
-                    ui.label(value).classes("mono text-xs").style(
-                        "color:var(--sop-text-2);overflow-wrap:anywhere",
-                    )
+        with theme.panel("Details", icon=icons.SECTION_DETAILS):
+            theme.kv_rows(rows)
 
         # No report block here on purpose: _render_report is the single
         # report surface - this column used to render the SAME report a
@@ -376,9 +350,13 @@ class LiveJobScreen:
         failure_class = str(status.get("failure_class") or "")
         summary = str(status.get("failure_summary") or "")
         headline = f"[{failure_class}] {summary}" if failure_class else summary
-        if body.strip() == headline.strip():
-            # The newest error event is the summary line; do not show it twice.
+        # The newest error event is very often the summary line itself, just
+        # without the "[class]" prefix — printing both showed the operator the
+        # same sentence twice. Keep the longer of the two, drop the other.
+        if body.strip() and body.strip() in headline:
             body = ""
+        elif headline.strip() and headline.strip() in body:
+            headline = ""
 
         signature = (state, failure_class, summary, len(body))
         if self._failure_signature == signature:
@@ -389,36 +367,19 @@ class LiveJobScreen:
         if slot is None:
             return
         slot.clear()
-        workspace = str((status.get("config") or {}).get("workspace") or "")
         with (
             slot,
             theme.panel(
                 i18n.tr("Failure · {state}", state=state),
-                icon="error",
+                icon=icons.BAD,
                 tone="warn",
                 anchor="failure",
             ),
         ):
             if headline:
-                ui.label(headline[:4000]).classes(
-                    "mono text-xs whitespace-pre-wrap",
-                ).style(
-                    "color:var(--sop-text-2);max-height:120px;"
-                    "overflow-x:hidden;overflow-y:auto;"
-                    "background:var(--sop-surface-2);font-weight:600;"
-                    "border:1px solid var(--sop-line);border-radius:8px;"
-                    "padding:10px 12px",
-                )
+                theme.code_block(headline[:4000], max_height="120px", strong=True)
             if body:
-                ui.label(body[:4000]).classes(
-                    "mono text-xs whitespace-pre-wrap",
-                ).style(
-                    "color:var(--sop-text-2);max-height:320px;"
-                    "overflow-x:hidden;overflow-y:auto;"
-                    "background:var(--sop-surface-2);"
-                    "border:1px solid var(--sop-line);border-radius:8px;"
-                    "padding:10px 12px",
-                )
+                theme.code_block(body[:4000], max_height="320px")
             if not headline and not body:
                 ui.label(
                     "No error event was recorded — open the full log below.",
@@ -432,27 +393,22 @@ class LiveJobScreen:
             copy_text = headline or body
             with ui.row().classes("items-center gap-2 flex-wrap"):
                 if copy_text:
-                    ui.button(
-                        i18n.t("Copy error"),
-                        icon="content_copy",
+                    theme.outline_button(
+                        "Copy error",
+                        icon=icons.COPY,
                         on_click=lambda b=copy_text: ui.run_javascript(
                             f"navigator.clipboard.writeText({_json.dumps(b)})",
                         ),
-                    ).props("outline color=none dense")
-                if workspace:
-                    ui.button(
-                        i18n.t("Open folder"),
-                        icon="folder_open",
-                        on_click=lambda: ui.run_javascript(
-                            f"fetch('/jobs/{self.job_id}/open-folder', "
-                            "{method: 'POST'})",
-                        ),
-                    ).props("outline color=none dense")
-                ui.button(
-                    i18n.t("Launch again"),
-                    icon="replay",
+                    )
+                # No "Open folder" here: the page header already carries the
+                # reveal button for this job's workspace, and two controls
+                # doing the same thing on one screen is what this page used
+                # to look like.
+                theme.outline_button(
+                    "Launch again",
+                    icon=icons.RETRY,
                     on_click=lambda: ui.navigate.to("/run"),
-                ).props("outline color=none dense")
+                )
 
     def _render_report(self, status: dict) -> None:
         report = status.get("report")
@@ -476,19 +432,19 @@ class LiveJobScreen:
                 f"job.{self.job_id}.report",
                 i18n.t(title),
                 default=True,
-                icon="summarize",
+                icon=icons.SECTION_REPORT,
             ).classes("sop-fold"):
                 with ui.row().classes("w-full items-center gap-2"):
                     ui.label(i18n.tr("{n} chars", n=f"{len(report):,}")).classes(
                         "sop-hint",
                     )
                     ui.space()
-                    ui.button(
-                        i18n.t("Download markdown"),
-                        icon="download",
+                    theme.outline_button(
+                        "Download markdown",
+                        icon=icons.DOWNLOAD,
                         on_click=lambda: ui.download(
                             report.encode("utf-8"),
                             f"{self.job_type}_report_{self.job_id}.md",
                         ),
-                    ).props("outline color=none dense")
+                    )
                 ui.markdown(report)

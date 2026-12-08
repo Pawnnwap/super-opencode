@@ -321,9 +321,18 @@ def test_event_detail_renders_the_full_body_as_markdown():
 
 
 def test_live_screen_offers_the_workspace_folder_button():
-    """Every run detail page must reveal its workspace in one click."""
-    from services.webui.components import live_screen
+    """Every run detail page must reveal its workspace in one click.
 
-    text = Path(live_screen.__file__).read_text(encoding="utf-8")
-    assert "open-folder" in text
-    assert 'icon="folder_open"' in text
+    The button itself is shared (components/kit.py) so the board card and the
+    detail header cannot drift apart; what matters here is that the detail
+    page still calls it, and that the helper still posts to the server route
+    that resolves the folder from the job record.
+    """
+    from services.webui.components import kit, live_screen
+
+    screen = Path(live_screen.__file__).read_text(encoding="utf-8")
+    assert "open_folder_button(" in screen
+
+    helper = Path(kit.__file__).read_text(encoding="utf-8")
+    assert "open-folder" in helper
+    assert "icons.OPEN_FOLDER" in helper

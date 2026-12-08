@@ -17,7 +17,12 @@ from services.jobs.job_states import (
     ATTENTION_JOB_STATES,
     TERMINAL_JOB_STATES,
 )
-from services.webui import i18n
+from services.webui import i18n, icons, theme
+from services.webui.components.kit import (
+    harvested_mark,
+    open_folder_button,
+    workspace_glyph,
+)
 from services.webui.layout import format_status_pill
 from services.webui.log_format import workspace_name, workspace_path
 from services.webui.ui_state import state_expansion, stored_expansion
@@ -130,7 +135,7 @@ class JobBoard:
             self.history_exp = state_expansion(
                 self._history_key,
                 i18n.t("History"),
-                icon="history",
+                icon=icons.SECTION_HISTORY,
             ).classes("sop-fold")
             with self.history_exp:
                 self.history_grid = ui.element("div").classes(
@@ -235,7 +240,7 @@ class JobBoard:
         self.filter_exp = state_expansion(
             f"board.{self.job_type}.filters",
             i18n.t("Search & filter"),
-            icon="filter_list",
+            icon=icons.SECTION_FILTER,
         ).classes("sop-fold sop-fold--dense")
         self._filter_caption = i18n.t("Search & filter")
         # Option VALUES stay the English sentinels the filter logic compares
@@ -295,8 +300,6 @@ class JobBoard:
         explanation instead, and the filter bar hides until there is
         something to filter.
         """
-        from services.webui import theme
-
         signature = (any_jobs, self.job_type)
         if signature != self._empty_signature:
             self._empty_signature = signature
@@ -304,7 +307,7 @@ class JobBoard:
             with self._empty_label:
                 if any_jobs:
                     theme.empty_state(
-                        "filter_alt_off",
+                        icons.EMPTY_NO_MATCH,
                         "No tasks match these filters",
                         "Widen the state filter, clear the workspace filter or "
                         "the search box — History keeps every task the store "
@@ -312,7 +315,7 @@ class JobBoard:
                     )
                 else:
                     theme.empty_state(
-                        "inbox",
+                        icons.EMPTY_NO_JOBS,
                         "No tasks yet",
                         "Launches appear here the moment they are queued: an "
                         "active card while the job runs, then a History card "
@@ -504,16 +507,12 @@ class JobBoard:
         if not active:
             return
         with self.active_col:
-            with ui.row().classes("sop-section-head"):
-                ui.icon("bolt")
-                ui.label(i18n.t("Active Queue")).classes("sop-h2")
-                ui.html(
-                    f'<span class="sop-section-head__count">{len(active)}</span>',
-                )
-                ui.space()
-                ui.label(
-                    i18n.t("stops take effect between turns"),
-                ).classes("sop-hint")
+            theme.section_head(
+                "Active Queue",
+                icon=icons.SECTION_QUEUE,
+                count=len(active),
+                hint="stops take effect between turns",
+            )
             # Parallel-study replicas render as ONE group card per batch;
             # standalone jobs keep their individual cards. Auto-fill keeps the
             # whole board readable from 1100 px to 2500 px wide.
@@ -633,7 +632,7 @@ class JobBoard:
             # crushed the chip, summary and button into vertical text at the
             # grid's 300-345 px column width.
             with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
-                ui.icon("folder_copy").style("color:var(--sop-accent-2);font-size:16px")
+                ui.icon(icons.BATCH).classes("sop-icon-accent")
                 ui.label(i18n.tr("Study batch {id}", id=batch_id)).classes(
                     "sop-jobcard__id truncate grow min-w-0",
                 ).tooltip(batch_id)
@@ -655,12 +654,12 @@ class JobBoard:
                 ):
                     state = member["status"].get("state", "?")
                     index = member["status"].get("replica_index", "?")
-                    ui.button(
+                    theme.outline_button(
                         f"r{index} · {state}",
                         on_click=lambda j=member["id"]: ui.navigate.to(
                             f"{self.base_path}/{j}",
                         ),
-                    ).props("outline color=none dense").classes("text-xs")
+                    ).classes("text-xs")
 
     async def _cancel_batch(self, batch_id: str) -> None:
         cancelled = await nicegui_run.io_bound(self.job_manager.cancel_batch, batch_id)
@@ -687,43 +686,26 @@ class JobBoard:
                 ui.label(job_id).classes("sop-jobcard__id truncate grow")
                 harvest_folder = self._collected.get(job_id)
                 if harvest_folder:
-                    # Collected already: a quiet icon left of the state keeps
+                    # Collected already: a quiet glyph left of the state keeps
                     # the identity row's width intact; the tooltip names the
                     # folder it went to.
-                    ui.icon("inventory_2").classes("sop-jobcard__harvest").style(
-                        "flex:none",
-                    ).tooltip(
-                        i18n.tr("Harvested into {folder}", folder=harvest_folder),
-                    )
+                    harvested_mark(harvest_folder, cls="sop-jobcard__harvest")
                 ui.html(format_status_pill(state))
                 if state == "RUNNING":
-                    ui.button(
-                        icon="stop",
+                    theme.icon_button(
+                        icons.STOP,
+                        "Stop this run",
                         on_click=lambda j=job_id: self._stop(j),
-                    ).props(
-                        'flat dense color=red aria-label="'
-                        + escape(i18n.t("Stop this run"))
-                        + '"',
-                    ).tooltip(i18n.t("Stop this run"))
+                        tone="alert",
+                    )
 
             # line 2: workspace folder + one-click reveal in the file manager
             name = workspace_name(job) or i18n.t("(no workspace)")
             with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
-                ui.icon("folder").style(
-                    "color:var(--sop-text-3);font-size:14px;flex:none",
-                )
+                workspace_glyph()
                 ui.label(name).classes("sop-jobcard__meta truncate")
                 if workspace and Path(workspace).is_dir():
-                    ui.button(
-                        icon="folder_open",
-                        on_click=lambda _e, j=job_id: ui.run_javascript(
-                            f"fetch('/jobs/{j}/open-folder', {{method: 'POST'}})",
-                        ),
-                    ).props(
-                        'flat dense aria-label="'
-                        + escape(i18n.t("Open this workspace in the file manager"))
-                        + '"',
-                    ).tooltip(i18n.t("Open in the file manager"))
+                    open_folder_button(job_id)
                 ui.space()
                 stamp = _fmt_when(status)
                 if stamp:
@@ -738,7 +720,7 @@ class JobBoard:
             ):
                 ui.button(
                     i18n.t("View"),
-                    icon="open_in_new",
+                    icon=icons.OPEN,
                     on_click=lambda j=job_id: ui.navigate.to(
                         f"{self.base_path}/{j}",
                         new_tab=True,
@@ -747,21 +729,14 @@ class JobBoard:
                 if state in TERMINAL_JOB_STATES:
                     ui.space()
                     # Destructive and irreversible (the summary and the report
-                    # go with it), so it carries the danger colour - Stop and
-                    # Cancel batch already do, and they are the recoverable
-                    # actions. Without this it rendered the same accent as
-                    # "View".
-                    # Neutral at rest, danger on hover: a red dot on all 20
-                    # cards diluted the one colour that has to mean "this run
-                    # failed". The colour still arrives before the click.
-                    ui.button(
-                        icon="delete",
+                    # go with it), so it is red on hover - Stop and Cancel
+                    # batch are the recoverable actions and stay red outright.
+                    theme.icon_button(
+                        icons.DELETE,
+                        "Delete this job record",
                         on_click=lambda j=job_id: self._delete(j),
-                    ).props(
-                        'flat dense color=none aria-label="'
-                        + escape(i18n.t("Delete this job record"))
-                        + '"',
-                    ).classes("sop-danger").tooltip(i18n.t("Remove this record"))
+                        tone="danger",
+                    )
 
     async def _stop(self, job_id: str) -> None:
         cancelled = await nicegui_run.io_bound(self.job_manager.cancel_job, job_id)

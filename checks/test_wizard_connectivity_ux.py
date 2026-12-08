@@ -10,7 +10,7 @@
 """
 from pathlib import Path
 
-from services.webui.layout import _has_active_jobs
+from services.webui.layout import active_jobs
 
 _REPO = Path(__file__).resolve().parents[1]
 
@@ -38,9 +38,11 @@ def test_log_panel_has_speech_and_tool_toggles_and_no_noise_switch():
 def test_connectivity_section_is_flat_not_an_expansion():
     src = _read("services", "webui", "pages", "wizard.py")
     body = src.split("def _connectivity_section")[1].split("\ndef ", 1)[0]
-    # Plain heading + buttons on the page; no collapsible wrapper.
-    assert 'i18n.t("Connectivity Tests")' in body
+    # Plain panel (theme.panel translates its title) + buttons on the page;
+    # no collapsible wrapper and no hand-rolled header band.
+    assert '"Connectivity Tests",' in body
     assert "_section(" not in body
+    assert "sop-panel__title" not in body
 
 
 def test_connectivity_section_comes_right_after_llm_configuration():
@@ -117,11 +119,17 @@ class _FakeManager:
 
 
 def test_nav_lock_helper_sees_live_and_queued_but_not_history():
+    """The nav lock reads active_jobs (the one shared "is anything running").
+
+    The private _has_active_jobs wrapper was removed: render_shell inlines
+    this same check over the shared snapshot, and the lock helper must be the
+    production path, not a parallel one.
+    """
     live = _FakeManager({
         "a": _job("a", "RUNNING"),
         "b": _job("b", "PENDING"),
     })
-    assert _has_active_jobs(live)
+    assert active_jobs(live, "run")
 
     finished = _FakeManager({
         "c": _job("c", "SUCCESS"),
@@ -130,4 +138,4 @@ def test_nav_lock_helper_sees_live_and_queued_but_not_history():
         "f": _job("f", "BLOCKED"),
         "g": _job("g", "ABANDONED"),
     })
-    assert not _has_active_jobs(finished)
+    assert not active_jobs(finished, "run")

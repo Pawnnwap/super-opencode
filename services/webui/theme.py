@@ -55,26 +55,52 @@ _RULES = """
   /* Fill variant for surfaces that carry white text: white on #4f8cff is only
      3.22:1, while white on #3370e0 is 4.63:1. Borders/glow keep --sop-accent. */
   --sop-accent-fill: #3370e0;
-  --sop-accent-soft: rgba(79, 140, 255, 0.13);
   --sop-ok: #3ecf8e;
   --sop-warn: #f2b955;
   --sop-bad: #ff6b6b;
   --sop-judge: #b48cff;
+  /* Channel triples: every tint below is rgb(var(--sop-*-rgb) / <alpha>), so a
+     palette change moves all 47 tints at once instead of one literal at a time. */
+  --sop-accent-rgb: 79 140 255;
+  --sop-ok-rgb: 62 207 142;
+  --sop-warn-rgb: 242 185 85;
+  --sop-bad-rgb: 255 107 107;
+  --sop-accent-soft: rgb(var(--sop-accent-rgb) / 0.13);
+  /* One tone palette for every badge family (pill / chip / metric / nav badge):
+     same meaning, same colour, wherever it is rendered. */
+  --tone-accent-fg: var(--sop-accent-2);
+  --tone-accent-bg: rgb(var(--sop-accent-rgb) / 0.13);
+  --tone-accent-line: rgb(var(--sop-accent-rgb) / 0.38);
+  --tone-ok-fg: var(--sop-ok);
+  --tone-ok-bg: rgb(var(--sop-ok-rgb) / 0.13);
+  --tone-ok-line: rgb(var(--sop-ok-rgb) / 0.38);
+  --tone-warn-fg: var(--sop-warn);
+  --tone-warn-bg: rgb(var(--sop-warn-rgb) / 0.13);
+  --tone-warn-line: rgb(var(--sop-warn-rgb) / 0.38);
+  --tone-bad-fg: var(--sop-bad);
+  --tone-bad-bg: rgb(var(--sop-bad-rgb) / 0.13);
+  --tone-bad-line: rgb(var(--sop-bad-rgb) / 0.38);
+  --tone-neutral-fg: var(--sop-text-2);
+  --tone-neutral-bg: var(--sop-surface-2);
+  --tone-neutral-line: var(--sop-line-2);
+  /* Surfaces that were literal hex in one rule each. */
+  --sop-drawer: #06070a;
+  --sop-surface-quiet: #0f1319;
+  --sop-empty-bg: #0d1218;
+  --sop-nav-hover: #10141b;
+  --sop-log-bg: #0b0f14;
+  --sop-log-fg: #c3cbd8;
+  --sop-tool: #5ad0d8;
+  --sop-brand-2: #7a5cff;
+  /* Structural greys that had no token: the phase "todo" grey was written five
+     times and the strike-through colour twice. */
+  --sop-text-4: #5b667a;
+  --sop-strike: #48505f;
+  --sop-scrollbar: #2b3341;
   --sop-radius: 10px;
-  /* ── Scales ────────────────────────────────────────────────────────────
-     The stylesheet had grown 14 type sizes, 20 spacing values, 9 radii and 7
-     control heights, all written as literals. These are the account books:
-     new rules should reference them instead of inventing a value. Current
-     usage is only partially migrated — that is deliberate, so a rename does
-     not reshuffle the page. */
-  --fs-h1: 29px;      /* page title */
-  --fs-panel: 13.5px; /* panel / fold title */
-  --fs-body: 16px;    /* body copy */
-  --fs-meta: 14px;    /* meta, hints */
-  --fs-label: 12.5px; /* uppercase micro-label only (needs letter-spacing) */
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 40px;
-  --r-sm: 6px; --r-md: 8px; --r-lg: 10px;
-  --ctl-h: 42px; --ctl-h-dense: 36px; --row-h: 52px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
   /* One definition for the two header bands (panel + fold). They used to be
      pasted as literal gradients in two places, and the top stop (#1e2734)
      was also the panel-header colour — a fourth name for a shade that the
@@ -98,7 +124,6 @@ body.body--dark {
   color: var(--sop-text-1);
   font-family: "Segoe UI Variable Display", "Segoe UI", Inter, "Noto Sans SC",
     "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 13.5px;
   -webkit-font-smoothing: antialiased;
 }
 /* Long tokens (paths, hashes, ids) break instead of forcing a horizontal
@@ -131,46 +156,60 @@ a.nav-item, a.nav-item:hover { text-decoration: none; color: inherit; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: #2b3341; border-radius: 999px; border: 2px solid var(--sop-canvas);
+  background: var(--sop-scrollbar); border-radius: 999px;
+  border: 2px solid var(--sop-canvas);
 }
-::-webkit-scrollbar-thumb:hover { background: #3a4557; }
+::-webkit-scrollbar-thumb:hover { background: var(--sop-line-2); }
 
 /* ── Page header ───────────────────────────────────────────────────────── */
+/* Sizes live in @layer sop-type (the single type scale); these rules carry
+   weight, tracking, colour and layout only. */
 
 .sop-pagehead { gap: 2px; margin-bottom: 2px; }
 .sop-kicker {
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em;
+  font-weight: 700; letter-spacing: 0.14em;
   text-transform: uppercase; color: var(--sop-text-3);
 }
 .sop-h1 {
-  font-size: var(--fs-h1); font-weight: 700; letter-spacing: -0.02em;
+  font-weight: 700; letter-spacing: -0.02em;
   color: var(--sop-text-1); line-height: 1.25;
 }
-.sop-sub { font-size: 12.5px; color: var(--sop-text-2); line-height: 1.55; }
+.sop-sub { color: var(--sop-text-2); line-height: 1.55; }
 .sop-h2 {
-  font-size: 15px; font-weight: 650; color: var(--sop-text-1);
+  font-weight: 650; color: var(--sop-text-1);
   letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px;
 }
-.sop-h2 .q-icon { font-size: 17px; color: var(--sop-text-3); }
+.sop-h2 .q-icon { color: var(--sop-text-3); }
 .sop-section-head {
   display: flex; align-items: center; gap: 10px; width: 100%;
   margin-top: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--sop-line);
 }
 .sop-section-head__count {
-  font-family: var(--sop-mono); font-size: 11px; color: var(--sop-text-3);
+  font-family: var(--sop-mono); color: var(--sop-text-3);
   background: var(--sop-surface-2); border: 1px solid var(--sop-line-2);
   border-radius: 5px; padding: 0 6px;
 }
 .sop-h1-actions { gap: 8px; align-items: center; }
 
+/* ── Surfaces ──────────────────────────────────────────────────────────── */
+/* One surface definition shared by every raised object: panel, stepper, job
+   card, fold and dialog used to repeat the same three declarations. */
+
+.sop-panel,
+.sop-steps,
+.sop-jobcard,
+.q-expansion-item.sop-fold,
+.sop-dialog {
+  background: var(--sop-surface-1);
+  border: 1px solid var(--sop-line);
+  border-radius: var(--sop-radius);
+}
+
 /* ── Panel ─────────────────────────────────────────────────────────────── */
 
 .sop-panel {
   width: 100%;
-  background: var(--sop-surface-1);
-  border: 1px solid var(--sop-line);
-  border-radius: var(--sop-radius);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), var(--sop-shadow);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), var(--sop-shadow);
   overflow: hidden;
   gap: 0;
 }
@@ -183,55 +222,59 @@ a.nav-item, a.nav-item:hover { text-decoration: none; color: inherit; }
 }
 .sop-panel__icon {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; border-radius: 8px; flex: none;
+  border-radius: var(--r-md); flex: none;
   background: var(--sop-surface-3);
   border: 1px solid var(--sop-line-2);
   color: var(--sop-accent-2);
-  font-size: 15px;
 }
 .sop-panel__titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .sop-panel__title {
-  font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em;
-  text-transform: uppercase; color: var(--sop-text-1); line-height: 1.35;
+  font-weight: 700; text-transform: uppercase;
+  color: var(--sop-text-1); line-height: 1.35;
 }
-.sop-panel__sub { font-size: 11.5px; color: var(--sop-text-3); line-height: 1.4; }
+.sop-panel__sub { color: var(--sop-text-3); line-height: 1.4; }
 .sop-panel__body {
   padding: 16px 18px 18px; gap: 14px; width: 100%;
 }
-.sop-panel--plain .sop-panel__head { background: none; border-bottom: none; }
-.sop-panel--warn { border-color: rgba(242, 185, 85, 0.34); }
-.sop-panel--warn .sop-panel__icon { color: var(--sop-warn); border-color: rgba(242, 185, 85, 0.4); }
-.sop-panel--quiet { background: #0f1319; box-shadow: none; }
+.sop-panel--warn { border-color: rgb(var(--sop-warn-rgb) / 0.34); }
+.sop-panel--warn .sop-panel__icon {
+  color: var(--sop-warn); border-color: rgb(var(--sop-warn-rgb) / 0.4);
+}
+.sop-panel--quiet { background: var(--sop-surface-quiet); box-shadow: none; }
 .sop-panel--quiet .sop-panel__head { background: none; }
 .sop-panel--quiet .sop-panel__title { color: var(--sop-text-2); }
 
 /* Panel-body layout helpers */
-.sop-grid { display: grid; gap: 12px; width: 100%; }
-.sop-grid--2 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .sop-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; width: 100%; }
-.sop-divider { height: 1px; background: var(--sop-line); width: 100%; margin: 2px 0; }
 
 .sop-group {
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em;
-  text-transform: uppercase; color: var(--sop-text-3);
+  font-weight: 700; text-transform: uppercase; color: var(--sop-text-3);
   display: flex; align-items: center; gap: 8px; width: 100%;
 }
 .sop-group::after {
   content: ""; flex: 1; height: 1px;
   background: linear-gradient(90deg, var(--sop-line), transparent);
 }
-.sop-hint { font-size: 11.5px; color: var(--sop-text-3); line-height: 1.55; }
-.sop-meta { font-size: 11.5px; color: var(--sop-text-2); }
-.sop-value { font-size: 13.5px; color: var(--sop-text-1); }
+.sop-hint { color: var(--sop-text-3); line-height: 1.55; }
+.sop-meta { color: var(--sop-text-2); }
+.sop-value { color: var(--sop-text-1); }
+/* A glyph that only marks the value beside it (a workspace, a switcher): muted
+   and sized here, instead of an inline `color:…;font-size:15px` per call site. */
+.sop-icon-muted { color: var(--sop-text-3); font-size: 15px; flex: none; }
+.sop-icon-accent { color: var(--sop-accent-2); font-size: 16px; flex: none; }
+/* A figure that carries a severity in its colour instead of a coloured emoji:
+   the text stays the same, only the hue changes. */
+.sop-tone-ok { color: var(--tone-ok-fg) !important; }
+.sop-tone-warn { color: var(--tone-warn-fg) !important; }
+.sop-tone-bad { color: var(--tone-bad-fg) !important; }
 
 /* ── Fields (Quasar standard -> filled box) ────────────────────────────── */
 
 .q-field--standard .q-field__control {
   background: var(--sop-surface-2);
   border: 1px solid var(--sop-line);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   padding: 0 11px;
-  min-height: 42px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .q-field--standard .q-field__control:before,
@@ -243,40 +286,37 @@ a.nav-item, a.nav-item:hover { text-decoration: none; color: inherit; }
 }
 .q-field--standard.q-field--error .q-field__control { border-color: var(--sop-bad); }
 .q-field--standard .q-field__label {
-  color: var(--sop-text-3); font-size: 10.5px; letter-spacing: 0.04em;
+  color: var(--sop-text-3); letter-spacing: 0.04em;
   font-weight: 600; text-transform: uppercase;
 }
 .q-field--standard .q-field__native,
 .q-field--standard .q-field__input,
 .q-field--standard .q-field__marginal {
-  color: var(--sop-text-1); font-size: 13px;
+  color: var(--sop-text-1);
 }
 .q-field--standard .q-field__native::placeholder { color: var(--sop-text-3); }
-.q-field--standard.q-field--dense .q-field__control { min-height: 36px; }
 .q-field--standard textarea.q-field__native { padding: 6px 0; line-height: 1.55; }
-.q-field__bottom { padding: 4px 2px 0; color: var(--sop-text-3); font-size: 11px; }
+.q-field__bottom { padding: 4px 2px 0; color: var(--sop-text-3); }
 .q-field--dark .q-field__native { color: var(--sop-text-1); }
 .q-select__dropdown { background: var(--sop-surface-2); }
 .q-menu {
   background: var(--sop-surface-2); border: 1px solid var(--sop-line-2);
-  border-radius: 8px; box-shadow: var(--sop-shadow);
+  border-radius: var(--r-md); box-shadow: var(--sop-shadow);
 }
-.q-item { color: var(--sop-text-2); font-size: 14px; min-height: 38px; }
+.q-item { color: var(--sop-text-2); }
 .q-item.q-item--active, .q-item--active { color: var(--sop-accent-2); }
 .q-item.q-manual-focusable:hover { background: var(--sop-surface-3); }
 .q-checkbox__inner, .q-toggle__inner { color: var(--sop-accent); }
-.q-checkbox__label, .q-toggle__label { font-size: 12.5px; color: var(--sop-text-2); }
+.q-checkbox__label, .q-toggle__label { color: var(--sop-text-2); }
 .q-separator { background: var(--sop-line); }
 
 /* ── Buttons ───────────────────────────────────────────────────────────── */
 
 .q-btn {
   border-radius: var(--r-md); text-transform: none; letter-spacing: 0.01em;
-  font-weight: 600; font-size: 12.5px; min-height: var(--ctl-h); padding: 0 14px;
+  font-weight: 600;
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
-.q-btn--dense { min-height: var(--ctl-h-dense); padding: 0 10px; font-size: 12px; }
-.q-btn .q-icon { font-size: 17px; }
 /* Colour and border live in @layer sop-important: they have to outrank
    Quasar's own !important colour utilities. */
 .q-btn--outline { background: var(--sop-surface-2); }
@@ -296,70 +336,118 @@ a.nav-item, a.nav-item:hover { text-decoration: none; color: inherit; }
    filter) are set here. A locked action is an outline button, never a dimmed
    primary, so "unavailable" never looks like "nearly ready". */
 .q-btn.bg-primary {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 6px 18px -12px rgba(79, 140, 255, 0.95);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 6px 18px -12px rgb(var(--sop-accent-rgb) / 0.95);
 }
 .q-btn.bg-primary:not(.disabled):hover { filter: brightness(1.07); }
 .q-btn.bg-primary:active { transform: translateY(1px); }
 
-/* ── Pills / state badges ──────────────────────────────────────────────── */
+/* ── Badges ────────────────────────────────────────────────────────────── */
+/* One base and one tone palette for every badge family. The job-state pill,
+   the label chip, the board metric and the nav count were four independent
+   vocabularies for the same idea — the same meaning could be green here and
+   blue there, and each family re-declared nowrap/border/inline-flex. They now
+   differ only in size and padding; the tones come from --tone-*. */
+
+.pill, .chip, .sop-metric, .nav-item__badge {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  border: 1px solid var(--tone-neutral-line);
+}
 
 .pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 1px 8px 1px 6px; border-radius: 6px;
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em;
-  font-family: var(--sop-mono); line-height: 1.7;
-  border: 1px solid transparent; white-space: nowrap; vertical-align: middle;
+  gap: 6px; padding: 1px 8px 1px 6px; border-radius: var(--r-sm);
+  font-weight: 700; letter-spacing: 0.07em;
+  font-family: var(--sop-mono); line-height: 1.7; vertical-align: middle;
 }
 .pill::before {
   content: ""; width: 6px; height: 6px; border-radius: 50%;
-  background: currentColor; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.04);
+  background: currentColor; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.04);
   flex: none;
 }
-.pill-idle { background: var(--sop-surface-2); color: var(--sop-text-3); border-color: var(--sop-line-2); }
+.pill-idle {
+  background: var(--tone-neutral-bg); color: var(--sop-text-3);
+  border-color: var(--tone-neutral-line);
+}
 .pill-running {
-  background: rgba(79, 140, 255, 0.14); color: var(--sop-accent-2);
-  border-color: rgba(79, 140, 255, 0.42);
+  background: var(--tone-accent-bg); color: var(--tone-accent-fg);
+  border-color: var(--tone-accent-line);
 }
 .pill-running::before { animation: sop-pulse 1.6s ease-in-out infinite; }
-.pill-success { background: rgba(62, 207, 142, 0.13); color: var(--sop-ok); border-color: rgba(62, 207, 142, 0.38); }
-.pill-failure { background: rgba(255, 107, 107, 0.13); color: var(--sop-bad); border-color: rgba(255, 107, 107, 0.38); }
-.pill-blocked { background: rgba(242, 185, 85, 0.13); color: var(--sop-warn); border-color: rgba(242, 185, 85, 0.4); }
+.pill-success {
+  background: var(--tone-ok-bg); color: var(--tone-ok-fg);
+  border-color: var(--tone-ok-line);
+}
+.pill-failure {
+  background: var(--tone-bad-bg); color: var(--tone-bad-fg);
+  border-color: var(--tone-bad-line);
+}
+.pill-blocked {
+  background: var(--tone-warn-bg); color: var(--tone-warn-fg);
+  border-color: var(--tone-warn-line);
+}
 /* Cancelled by the operator: neutral, same family as pill-idle. Red is
    reserved for FAILED, otherwise every stopped run looks like a crash. */
-.pill-cancelled { background: var(--sop-surface-2); color: var(--sop-text-2); border-color: var(--sop-line-2); }
+.pill-cancelled {
+  background: var(--tone-neutral-bg); color: var(--tone-neutral-fg);
+  border-color: var(--tone-neutral-line);
+}
 @keyframes sop-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
-.sop-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* Two chip rows share the wrap behaviour; only the board's metrics strip
+   claims the full width (the header's chips stay content-sized so the status
+   chip can be pushed to the right edge). */
+.sop-chips, .sop-metrics {
+  display: flex; flex-wrap: wrap; align-items: center;
+}
+.sop-chips { gap: 6px; }
 .chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 9px; border-radius: 6px;
-  background: var(--sop-surface-2); border: 1px solid var(--sop-line-2);
-  color: var(--sop-text-2); font-size: 11px; line-height: 1.7;
+  gap: 5px; border-radius: var(--r-sm); line-height: 1.7;
+  background: var(--tone-neutral-bg); color: var(--tone-neutral-fg);
 }
 .chip b { color: var(--sop-text-1); font-weight: 600; }
-.chip--accent { color: var(--sop-accent-2); border-color: rgba(79, 140, 255, 0.35); background: var(--sop-accent-soft); }
-.chip--ok { color: var(--sop-ok); border-color: rgba(62, 207, 142, 0.35); background: rgba(62, 207, 142, 0.1); }
-.chip--warn { color: var(--sop-warn); border-color: rgba(242, 185, 85, 0.35); background: rgba(242, 185, 85, 0.1); }
-.chip--bad { color: var(--sop-bad); border-color: rgba(255, 107, 107, 0.35); background: rgba(255, 107, 107, 0.1); }
+.chip--accent {
+  color: var(--tone-accent-fg); border-color: var(--tone-accent-line);
+  background: var(--tone-accent-bg);
+}
+.chip--ok {
+  color: var(--tone-ok-fg); border-color: var(--tone-ok-line);
+  background: var(--tone-ok-bg);
+}
+.chip--warn {
+  color: var(--tone-warn-fg); border-color: var(--tone-warn-line);
+  background: var(--tone-warn-bg);
+}
+.chip--bad {
+  color: var(--tone-bad-fg); border-color: var(--tone-bad-line);
+  background: var(--tone-bad-bg);
+}
 
 /* ── Notices (inline status strips) ────────────────────────────────────── */
 
 .sop-notice {
   display: flex; align-items: flex-start; gap: 10px; width: 100%;
-  padding: 11px 14px; border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--sop-surface-2); border: 1px solid var(--sop-line);
   border-left: 2px solid var(--sop-line-2);
-  font-size: 12.5px; color: var(--sop-text-2); line-height: 1.55;
+  color: var(--sop-text-2); line-height: 1.55;
 }
-.sop-notice .q-icon { font-size: 17px; margin-top: 1px; }
-.sop-notice--info { border-left-color: var(--sop-accent); background: rgba(79, 140, 255, 0.07); }
+.sop-notice .q-icon { margin-top: 1px; }
+.sop-notice--info {
+  border-left-color: var(--sop-accent);
+  background: rgb(var(--sop-accent-rgb) / 0.07);
+}
 .sop-notice--info .q-icon { color: var(--sop-accent-2); }
-.sop-notice--ok { border-left-color: var(--sop-ok); background: rgba(62, 207, 142, 0.07); }
+.sop-notice--ok {
+  border-left-color: var(--sop-ok); background: rgb(var(--sop-ok-rgb) / 0.07);
+}
 .sop-notice--ok .q-icon { color: var(--sop-ok); }
-.sop-notice--warn { border-left-color: var(--sop-warn); background: rgba(242, 185, 85, 0.08); }
+.sop-notice--warn {
+  border-left-color: var(--sop-warn); background: rgb(var(--sop-warn-rgb) / 0.08);
+}
 .sop-notice--warn .q-icon { color: var(--sop-warn); }
-.sop-notice--bad { border-left-color: var(--sop-bad); background: rgba(255, 107, 107, 0.08); }
+.sop-notice--bad {
+  border-left-color: var(--sop-bad); background: rgb(var(--sop-bad-rgb) / 0.08);
+}
 .sop-notice--bad .q-icon { color: var(--sop-bad); }
 .sop-notice__text { color: var(--sop-text-2); }
 .sop-notice b { color: var(--sop-text-1); }
@@ -370,13 +458,12 @@ a.nav-item, a.nav-item:hover { text-decoration: none; color: inherit; }
    is three viewports long. top matches the fixed header height. */
 .sop-steps {
   display: flex; align-items: stretch; gap: 0; width: 100%;
-  background: var(--sop-surface-1); border: 1px solid var(--sop-line);
-  border-radius: var(--sop-radius); overflow: hidden;
+  overflow: hidden;
   position: sticky; top: 50px; z-index: 6;
 }
 .sop-step {
   flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 9px;
-  padding: 12px 14px; border-right: 1px solid var(--sop-line);
+  border-right: 1px solid var(--sop-line);
   position: relative; background: none;
   /* Rendered as <a href="#section">: clickable, focusable, keyboard-native. */
   text-decoration: none; color: inherit; cursor: pointer;
@@ -386,20 +473,25 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .sop-fold[id], .sop-panel[id] { scroll-margin-top: 128px; }
 .sop-step:last-child { border-right: none; }
 .sop-step__num {
-  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 10.5px; font-weight: 700; font-family: var(--sop-mono);
+  font-weight: 700; font-family: var(--sop-mono);
   border: 1px solid var(--sop-line-2); color: var(--sop-text-3);
   background: var(--sop-surface-2);
 }
 .sop-step__label {
-  font-size: 11.5px; font-weight: 600; color: var(--sop-text-3);
+  font-weight: 600; color: var(--sop-text-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.sop-step--done .sop-step__num { color: var(--sop-ok); border-color: rgba(62, 207, 142, 0.45); background: rgba(62, 207, 142, 0.12); }
+.sop-step--done .sop-step__num {
+  color: var(--sop-ok); border-color: rgb(var(--sop-ok-rgb) / 0.45);
+  background: rgb(var(--sop-ok-rgb) / 0.12);
+}
 .sop-step--done .sop-step__label { color: var(--sop-text-2); }
-.sop-step--current { background: rgba(79, 140, 255, 0.08); }
-.sop-step--current .sop-step__num { color: #fff; background: var(--sop-accent-fill); border-color: transparent; }
+.sop-step--current { background: rgb(var(--sop-accent-rgb) / 0.08); }
+.sop-step--current .sop-step__num {
+  color: #fff; background: var(--sop-accent-fill); border-color: transparent;
+}
 .sop-step--current .sop-step__label { color: var(--sop-text-1); }
 .sop-step--current::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
@@ -414,35 +506,39 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 
 /* ── Drawer / nav ──────────────────────────────────────────────────────── */
 
-.sop-drawer { background: #06070a; border-right: 1px solid var(--sop-line); }
+.sop-drawer {
+  background: var(--sop-drawer); border-right: 1px solid var(--sop-line);
+}
 .sop-brand { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px; }
 .sop-brand__mark {
-  width: 28px; height: 28px; border-radius: 8px; flex: none;
+  width: 28px; height: 28px; border-radius: var(--r-md); flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(150deg, #4f8cff, #7a5cff);
-  box-shadow: 0 4px 14px -6px rgba(79, 140, 255, 0.9);
-  color: #fff; font-size: 16px;
+  background: linear-gradient(150deg, var(--sop-accent), var(--sop-brand-2));
+  box-shadow: 0 4px 14px -6px rgb(var(--sop-accent-rgb) / 0.9);
+  color: #fff;
 }
-.sop-brand__name { font-size: 13px; font-weight: 700; color: var(--sop-text-1); line-height: 1.2; }
-.sop-brand__sub { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--sop-text-3); }
+.sop-brand__name { font-weight: 700; color: var(--sop-text-1); line-height: 1.2; }
+.sop-brand__sub {
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--sop-text-3);
+}
 .sop-nav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; width: 100%; }
 .sop-nav__caption {
-  font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
   /* Structural labels must stay legible: #5b667a measured 3.48:1 on the rail. */
   color: var(--sop-text-3); padding: 12px 8px 5px;
 }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 10px; border-radius: 8px; color: var(--sop-text-2);
-  font-size: 12.5px; font-weight: 500; position: relative;
+  border-radius: var(--r-md); color: var(--sop-text-2);
+  font-weight: 500; position: relative;
   border: 1px solid transparent; transition: background 0.13s ease, color 0.13s ease;
 }
-.nav-item .q-icon { font-size: 17px; color: var(--sop-text-3); }
-.nav-item:hover { background: #10141b; color: var(--sop-text-1); }
+.nav-item .q-icon { color: var(--sop-text-3); }
+.nav-item:hover { background: var(--sop-nav-hover); color: var(--sop-text-1); }
 .nav-item:hover .q-icon { color: var(--sop-text-2); }
 .nav-item--active {
   background: var(--sop-accent-soft); color: var(--sop-text-1);
-  border-color: rgba(79, 140, 255, 0.28); font-weight: 600;
+  border-color: rgb(var(--sop-accent-rgb) / 0.28); font-weight: 600;
 }
 .nav-item--active .q-icon { color: var(--sop-accent-2); }
 .nav-item--active::before {
@@ -452,23 +548,28 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .nav-item__badges {
   margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none;
 }
+/* The launch lock sits where the count badges would be. */
+.sop-nav__lock { margin-left: auto; }
 .nav-item__badge {
-  font-family: var(--sop-mono); font-size: 10px;
-  color: var(--sop-text-3); background: #10141b; border: 1px solid var(--sop-line);
-  border-radius: 5px; padding: 0 5px; line-height: 1.6;
+  font-family: var(--sop-mono); line-height: 1.6;
+  color: var(--sop-text-3); background: var(--sop-nav-hover);
+  border-color: var(--sop-line); border-radius: 5px; padding: 0 5px;
 }
-.nav-item__badge--live { color: var(--sop-accent-2); border-color: rgba(79, 140, 255, 0.4); background: var(--sop-accent-soft); }
+.nav-item__badge--live {
+  color: var(--tone-accent-fg); border-color: var(--tone-accent-line);
+  background: var(--tone-accent-bg);
+}
 
 .sop-drawer__foot {
   /* #4d5769 measured 2.77:1 — the least readable text in the whole chrome. */
-  padding: 10px 16px 14px; font-size: 10.5px; color: var(--sop-text-3);
+  padding: 10px 16px 14px; color: var(--sop-text-3);
   border-top: 1px solid var(--sop-line); width: 100%;
 }
 
 /* ── Header bar ────────────────────────────────────────────────────────── */
 
 .sop-header {
-  background: rgba(10, 12, 17, 0.92); border-bottom: 1px solid var(--sop-line);
+  background: rgb(10 12 17 / 0.92); border-bottom: 1px solid var(--sop-line);
   min-height: 50px; padding: 0 20px; gap: 10px;
   /* Sits above the drawer's own stacking context so the rail does not
      paint over the sticky bar when the drawer is toggled. */
@@ -476,17 +577,22 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 }
 .sop-header__where {
   display: inline-flex; align-items: center; gap: 7px; min-width: 0;
-  color: var(--sop-text-2); font-size: 12px;
+  color: var(--sop-text-2);
 }
-.sop-header__where .q-icon { color: var(--sop-text-3); font-size: 16px; }
+.sop-header__where .q-icon { color: var(--sop-text-3); }
 .sop-header__sep { width: 1px; height: 16px; background: var(--sop-line-2); flex: none; }
 .sop-header__chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 11px; color: var(--sop-text-2);
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  color: var(--sop-text-2);
   background: var(--sop-surface-1); border: 1px solid var(--sop-line);
-  border-radius: 6px; padding: 1px 8px; max-width: 320px;
+  border-radius: var(--r-sm); padding: 1px 8px; max-width: 320px;
 }
 .sop-header__chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Two-pane layout ────────────────────────────────────────────────────── */
+/* The live screen's stream + side column. Both were inline flex shorthand. */
+.sop-pane { flex: 2 1 0; min-width: 0; gap: 12px; }
+.sop-pane--side { flex: 1 1 280px; min-width: 260px; max-width: 360px; gap: 12px; }
 
 /* ── Job cards ─────────────────────────────────────────────────────────── */
 
@@ -494,12 +600,10 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .sop-cards--jobs { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .sop-jobcard {
   position: relative; width: 100%;
-  background: var(--sop-surface-1); border: 1px solid var(--sop-line);
-  border-radius: var(--sop-radius); padding: 12px 14px 10px 16px;
-  gap: 7px; box-shadow: var(--sop-shadow); overflow: hidden;
+  box-shadow: var(--sop-shadow); overflow: hidden;
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
-.sop-jobcard:hover { border-color: var(--sop-line-2); }
+.sop-jobcard:hover, .sop-jobcard:focus-within { border-color: var(--sop-line-2); }
 .sop-jobcard::before {
   content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
   background: var(--sop-line-2);
@@ -511,30 +615,30 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
    board does not read as "everything broke" when most jobs were stopped. */
 .sop-jobcard--cancelled::before { background: var(--sop-line-2); }
 .sop-jobcard--blocked::before, .sop-jobcard--abandoned::before { background: var(--sop-warn); }
-.sop-jobcard__id { font-family: var(--sop-mono); font-size: 11.5px; color: var(--sop-text-1); letter-spacing: -0.01em; }
-.sop-jobcard__meta { font-size: 11.5px; color: var(--sop-text-3); }
-.sop-jobcard__summary { flex: none; white-space: nowrap; }
-.sop-jobcard .sop-jobcard__meta.mono { flex: none; white-space: nowrap; }
+.sop-jobcard__id {
+  font-family: var(--sop-mono); color: var(--sop-text-1); letter-spacing: -0.01em;
+}
+.sop-jobcard__meta { color: var(--sop-text-3); }
+.sop-jobcard__summary, .sop-jobcard .sop-jobcard__meta.mono {
+  flex: none; white-space: nowrap;
+}
 /* "Already harvested": a quiet trailing glyph, not a badge. The card was
    designed as three fixed lines and a chip here added height or squeezed the
-   id at the 300 px column width; a 15 px icon costs one gap on line 1 and
-   the tooltip carries the folder it went to. Neutral on purpose: green or
-   red would read as a verdict next to the state pill. */
-.sop-jobcard__harvest { font-size: 15px; color: var(--sop-text-3); }
-.sop-jobcard:hover .sop-jobcard__harvest { color: var(--sop-text-2); }
+   id at the 300 px column width; the tooltip carries the folder it went to.
+   Neutral on purpose: green or red would read as a verdict next to the state
+   pill. Shared with the harvester's selection rows. */
+.sop-jobcard__harvest, .sop-listrow__harvest { color: var(--sop-text-3); }
+.sop-jobcard:hover .sop-jobcard__harvest,
+.sop-listrow:hover .sop-listrow__harvest { color: var(--sop-text-2); }
 /* Actions stay at full opacity: "View" is the only way into a task, and a
    hover-gated entrance is invisible to touch and keyboard users. Secondary
    actions carry their own colour (folder = neutral, delete = red) instead of
    being dimmed, so nothing on the card depends on hover to be discoverable. */
-.sop-jobcard__actions { opacity: 1; }
-.sop-jobcard:hover { border-color: var(--sop-line-2); }
-.sop-jobcard:focus-within { border-color: var(--sop-line-2); }
 
 /* ── Row shrink discipline ───────────────────────────────────────────────
    In a single-line row only truncating elements may absorb width pressure.
    Badges, buttons and stamps keep their natural size: left shrinkable, they
    collapsed into one-word-per-line columns at card and rail widths. */
-.pill, .chip, .sop-metric, .nav-item__badge { white-space: nowrap; }
 .q-btn { flex-shrink: 0; }
 .q-btn .q-btn__content { white-space: nowrap; }
 .row > div:has(> .pill:only-child),
@@ -542,19 +646,21 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 
 /* ── Metrics strip ─────────────────────────────────────────────────────── */
 
-.sop-metrics { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+.sop-metrics { gap: 8px; width: 100%; }
 .sop-metric {
-  display: inline-flex; align-items: baseline; gap: 6px;
-  padding: 4px 12px; border-radius: 7px; background: var(--sop-surface-1);
-  border: 1px solid var(--sop-line); font-size: 11px; color: var(--sop-text-3);
+  align-items: baseline; gap: 6px;
+  border-radius: 7px; background: var(--sop-surface-1);
+  border-color: var(--sop-line); color: var(--sop-text-3);
 }
-.sop-metric b { font-family: var(--sop-mono); font-size: 13px; color: var(--sop-text-1); font-weight: 700; }
-.sop-metric--live { border-color: rgba(79, 140, 255, 0.32); }
-.sop-metric--live b { color: var(--sop-accent-2); }
-.sop-metric--ok b { color: var(--sop-ok); }
-.sop-metric--warn { border-color: rgba(242, 185, 85, 0.32); }
-.sop-metric--warn b { color: var(--sop-warn); }
-.sop-metric--bad b { color: var(--sop-bad); }
+.sop-metric b {
+  font-family: var(--sop-mono); color: var(--sop-text-1); font-weight: 700;
+}
+.sop-metric--live { border-color: var(--tone-accent-line); }
+.sop-metric--live b { color: var(--tone-accent-fg); }
+.sop-metric--ok b { color: var(--tone-ok-fg); }
+.sop-metric--warn { border-color: var(--tone-warn-line); }
+.sop-metric--warn b { color: var(--tone-warn-fg); }
+.sop-metric--bad b { color: var(--tone-bad-fg); }
 /* Zero keeps its semantic border colour so position stays learnable; only the
    number recedes. */
 .sop-metric--zero b { color: var(--sop-text-3); }
@@ -567,66 +673,60 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .sop-scroll .q-scrollarea__thumb--h { display: none; }
 .sop-listrow {
   display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 7px 10px; border-bottom: 1px solid var(--sop-line);
+  border-bottom: 1px solid var(--sop-line);
   border-left: 2px solid transparent; transition: background 0.12s ease;
 }
 .sop-listrow:hover { background: var(--sop-surface-2); }
 .sop-listrow--on { background: var(--sop-accent-soft); border-left-color: var(--sop-accent); }
-.sop-listrow__meta { font-size: 11.5px; color: var(--sop-text-3); }
-/* "Already harvested" on a selection row: the same quiet glyph as the run
-   board's cards. Never coloured by verdict — the row's status pill already
-   is the verdict; this only says "collected before". */
-.sop-listrow__harvest { font-size: 14px; color: var(--sop-text-3); }
-.sop-listrow:hover .sop-listrow__harvest { color: var(--sop-text-2); }
-.sop-listrow__mark { display: flex; align-items: center; justify-content: center;
-  width: 18px; flex: none; }
+.sop-listrow__meta { color: var(--sop-text-3); }
+.sop-listrow__mark {
+  display: flex; align-items: center; justify-content: center;
+  width: 18px; flex: none;
+}
+/* Key/value rows: the one layout for "label → value" (detail panel, harvest
+   output). Two pages used to hand-roll a fixed-width label column. */
 .sop-kv { display: grid; grid-template-columns: 92px 1fr; gap: 3px 10px; width: 100%; align-items: baseline; }
-.sop-kv dt { font-size: 11px; color: var(--sop-text-3); }
-.sop-kv dd { font-size: 11.5px; color: var(--sop-text-2); margin: 0; overflow-wrap: anywhere; }
+.sop-kv dt { color: var(--sop-text-3); }
+.sop-kv dd { color: var(--sop-text-2); margin: 0; overflow-wrap: anywhere; }
 
 /* ── Log surface ───────────────────────────────────────────────────────── */
+/* .log-box (scrollable history) and .sop-tail (fixed newest-K strip) are the
+   same surface; only the box scrolls. */
 
-.log-box {
-  background: #0b0f14;
+.log-box, .sop-tail {
+  background: var(--sop-log-bg);
   border: 1px solid var(--sop-line);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: var(--r-md);
   font-family: var(--sop-mono);
-  font-size: 11.5px;
-  line-height: 1.65;
+  color: var(--sop-log-fg);
+}
+.log-box {
+  padding: 10px 12px;
+  line-height: 1.7;
   height: 520px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #c3cbd8;
 }
 .log-line { white-space: pre-wrap; word-break: break-word; }
 /* Tail-strip rows for errors wrap instead of ellipsizing (see TailStrip). */
 .sop-tail__wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
-.log-ts { color: #66748a; margin-right: 6px; }
 .log-warn { color: var(--sop-warn); }
 .log-error { color: var(--sop-bad); }
 .log-success { color: var(--sop-ok); font-weight: 600; }
-.log-tool { color: #5ad0d8; font-weight: 600; }
+.log-tool { color: var(--sop-tool); font-weight: 600; }
 .log-supervisor { color: var(--sop-judge); }
 .log-prompt { color: var(--sop-accent-2); }
-.log-output { color: #c3cbd8; }
 .log-blocked { color: var(--sop-warn); font-weight: 600; }
 
-.sop-tail {
-  width: 100%; background: #0b0f14; border: 1px solid var(--sop-line);
-  border-radius: 8px; padding: 7px 10px; gap: 2px;
-  font-family: var(--sop-mono); font-size: 11.5px; color: var(--sop-text-2);
-}
+.sop-tail { width: 100%; padding: 7px 10px; gap: 2px; color: var(--sop-text-2); }
 
 /* ── Expansion panels (collapsible sections) ───────────────────────────── */
 
 .q-expansion-item.sop-fold {
-  width: 100%; background: var(--sop-surface-1);
-  border: 1px solid var(--sop-line); border-radius: var(--sop-radius);
-  box-shadow: var(--sop-shadow); overflow: hidden;
+  width: 100%; box-shadow: var(--sop-shadow); overflow: hidden;
 }
 .sop-fold .q-expansion-item__container > .q-item {
   min-height: 56px; padding: 10px 13px;
@@ -635,12 +735,9 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 }
 .sop-fold.q-expansion-item--expanded .q-expansion-item__container > .q-item { border-bottom-color: var(--sop-line); }
 .sop-fold .q-item__section--avatar { min-width: 34px; padding-right: 8px; }
-.sop-fold .q-item__label {
-  font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
+.sop-fold .q-item__label { font-weight: 700; text-transform: uppercase; }
 .sop-fold .q-item__label--caption {
-  font-size: 11.5px; font-weight: 400; letter-spacing: 0;
+  font-weight: 400; letter-spacing: 0;
   text-transform: none; margin-top: 1px;
 }
 .sop-fold .q-expansion-item__toggle-icon { color: var(--sop-text-3); }
@@ -652,7 +749,6 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 
 /* Compact filter strip inside a fold */
 .sop-fold--dense .q-expansion-item__container > .q-item { min-height: 36px; padding: 5px 10px; }
-.sop-fold--dense .q-item__label { font-size: 10.5px; letter-spacing: 0.1em; }
 
 /* ── Progress / phase ──────────────────────────────────────────────────── */
 
@@ -663,37 +759,47 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .phase-crumb { font-family: var(--sop-mono); letter-spacing: 0.3px; white-space: nowrap; }
 /* Unreached phases stay quiet but must remain readable: #343c4a measured
    1.59:1, which made the "->" separators effectively invisible. */
-.phase-done { color: var(--sop-text-3); text-decoration: line-through; text-decoration-color: #48505f; }
-.phase-skipped { color: #5b667a; text-decoration: line-through dotted #48505f; }
-.phase-todo { color: #5b667a; }
+.phase-done { color: var(--sop-text-3); text-decoration: line-through; text-decoration-color: var(--sop-strike); }
+.phase-skipped { color: var(--sop-text-4); text-decoration: line-through dotted var(--sop-strike); }
+.phase-todo { color: var(--sop-text-4); }
 .phase-arrow { margin: 0 6px; }
 .phase-arrow-lit { color: var(--sop-accent); opacity: 0.7; }
-.phase-arrow-dim { color: #5b667a; }
-.phase-loop::before, .phase-loop::after { color: #5b667a; }
+.phase-arrow-dim { color: var(--sop-text-4); }
+.phase-loop::before, .phase-loop::after { color: var(--sop-text-4); }
 .phase-loop::before { content: "["; margin-right: 5px; }
 .phase-loop::after { content: "]"; margin-left: 5px; }
-.phase-round { color: var(--sop-text-3); font-size: 10.5px; margin-left: 5px; vertical-align: 1px; }
+.phase-round { color: var(--sop-text-3); margin-left: 5px; vertical-align: 1px; }
 .phase-current {
   display: inline-block; color: var(--sop-accent-2); font-weight: 600; line-height: 1.35;
   padding: 1px 8px 2px; border-radius: 5px;
-  background: rgba(79, 140, 255, 0.14); border: 1px solid rgba(79, 140, 255, 0.34);
+  background: rgb(var(--sop-accent-rgb) / 0.14);
+  border: 1px solid rgb(var(--sop-accent-rgb) / 0.34);
   animation: phase-enter 0.3s ease both, phase-breathe 2.6s ease-in-out 0.3s infinite;
 }
 .phase-current::after {
   content: ""; display: block; height: 2px; margin-top: 1px; border-radius: 1px;
   background: linear-gradient(90deg, transparent, var(--sop-accent) 50%, transparent) -100% 0 / 45% 100% no-repeat,
-              rgba(79, 140, 255, 0.18);
+              rgb(var(--sop-accent-rgb) / 0.18);
   animation: phase-sheen 1.8s ease-in-out infinite;
 }
 .phase-current[class*="phase-end-"] { animation: none; }
 .phase-current[class*="phase-end-"]::after { animation: none; background: currentColor; opacity: 0.45; }
-.phase-end-success { color: var(--sop-ok); background: rgba(62, 207, 142, 0.14); border-color: rgba(62, 207, 142, 0.4); }
-.phase-end-blocked { color: var(--sop-warn); background: rgba(242, 185, 85, 0.12); border-color: rgba(242, 185, 85, 0.4); }
-.phase-end-failed { color: var(--sop-bad); background: rgba(255, 107, 107, 0.12); border-color: rgba(255, 107, 107, 0.4); }
+.phase-end-success {
+  color: var(--tone-ok-fg); background: var(--tone-ok-bg);
+  border-color: var(--tone-ok-line);
+}
+.phase-end-blocked {
+  color: var(--tone-warn-fg); background: var(--tone-warn-bg);
+  border-color: var(--tone-warn-line);
+}
+.phase-end-failed {
+  color: var(--tone-bad-fg); background: var(--tone-bad-bg);
+  border-color: var(--tone-bad-line);
+}
 @keyframes phase-enter { from { opacity: 0; transform: translateY(2px); } }
 @keyframes phase-breathe {
-  0%, 100% { box-shadow: 0 0 2px rgba(79, 140, 255, 0.12); }
-  50% { box-shadow: 0 0 9px rgba(79, 140, 255, 0.32); }
+  0%, 100% { box-shadow: 0 0 2px rgb(var(--sop-accent-rgb) / 0.12); }
+  50% { box-shadow: 0 0 9px rgb(var(--sop-accent-rgb) / 0.32); }
 }
 @keyframes phase-sheen { from { background-position: -100% 0; } to { background-position: 200% 0; } }
 
@@ -701,21 +807,29 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 
 .sop-empty {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 40px 22px; text-align: center; width: 100%;
+  text-align: center; width: 100%;
   border: 1px dashed var(--sop-line-2); border-radius: var(--sop-radius);
-  background: #0d1218;
+  background: var(--sop-empty-bg);
 }
-.sop-empty .q-icon { font-size: 34px; color: var(--sop-text-3); }
-.sop-empty__title { font-size: 13px; font-weight: 650; color: var(--sop-text-2); }
-.sop-empty__body { font-size: 12px; color: var(--sop-text-3); max-width: 520px; line-height: 1.6; }
+.sop-empty .q-icon { color: var(--sop-text-3); }
+.sop-empty__title { font-weight: 650; color: var(--sop-text-2); }
+.sop-empty__body { color: var(--sop-text-3); line-height: 1.6; }
 
 /* ── Misc ──────────────────────────────────────────────────────────────── */
 
-.sop-markdown .q-markdown { font-size: 13px; color: var(--sop-text-2); }
+.sop-markdown .q-markdown { color: var(--sop-text-2); }
 .q-markdown h1, .q-markdown h2, .q-markdown h3 { color: var(--sop-text-1); }
-.q-markdown table { font-size: 12px; }
 .q-markdown code { color: var(--sop-accent-2); background: var(--sop-surface-2); }
-.sop-dialog { background: var(--sop-surface-1); border: 1px solid var(--sop-line-2); border-radius: 10px; }
+.sop-dialog { border-color: var(--sop-line-2); box-shadow: var(--sop-shadow); }
+/* A value the operator has to read and copy (a path, a traceback): mono, on a
+   recessed surface, never wider than its container. */
+.sop-code {
+  font-family: var(--sop-mono); color: var(--sop-text-2);
+  background: var(--sop-surface-2); border: 1px solid var(--sop-line);
+  border-radius: var(--r-md); padding: 10px 12px;
+  max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.sop-code--scroll { overflow-x: hidden; overflow-y: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -754,10 +868,10 @@ _IMPORTANT_RULES = """
    the moment the pointer is on it. */
 .sop-danger { color: var(--sop-text-3) !important; }
 .sop-danger:hover { color: var(--sop-bad) !important; }
-.q-btn--flat.text-red, .q-btn--flat.text-negative { color: var(--sop-bad) !important; }
+.q-btn--flat.text-red { color: var(--sop-bad) !important; }
 .sop-fold .q-item__label { color: var(--sop-text-1) !important; }
 .sop-fold .q-item__label--caption { color: var(--sop-text-3) !important; }
-.nicegui-markdown pre, .nicegui-markdown code, .nicegui-code pre, .nicegui-code code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+.nicegui-markdown pre, .nicegui-markdown code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
 .q-btn.disabled, .q-btn[disabled], .q-btn--disabled { opacity: 0.62 !important; }
 
 /* Quasar's toast/tooltip surfaces were never themed, so they rendered as
@@ -786,19 +900,24 @@ _IMPORTANT_RULES = """
 
 # ── Type scale ───────────────────────────────────────────────────────────────
 #
-# One block, one layer, last: everything here is a *size* decision and must
-# outrank the component rules above regardless of their specificity. It lives
-# apart from _RULES so it can be re-stated wholesale (and so a future edit to a
-# component cannot silently pin a 10.5px label back into the layout).
+# The one place a size is decided. Every component rule above deliberately
+# carries NO font-size / min-height / padding-of-the-box: those used to be
+# written twice (once here, once in _RULES, where they were dead because this
+# layer outranks them), which is how 20 font sizes and 7 control heights
+# accumulated. A component that needs a new size adds it here, once.
 #
-# The scale: body 15 / title 27 / section 17 / panel title 12.5 / group 11.5 /
-# body copy 13 / meta 13 / micro 11.5. Nothing below 11.5px, which is the floor
-# at which uppercase micro-labels stay legible on a 108 %-scaled laptop panel.
+# The scale: body 16 / page title 29 / section 18.5 / panel title 13.5 /
+# group 12.5 / body copy 15 / meta 13.5-14 / micro 12.5. Nothing below 12.5px,
+# which is the floor at which uppercase micro-labels stay legible on a
+# 108 %-scaled laptop panel.
 
 _TYPE_SCALE = """
 body.body--dark { font-size: 16px; line-height: 1.55; }
 .sop-kicker { font-size: 12.5px; }
 .sop-h1 { font-size: 29px; }
+/* A job id is the page title on a detail screen: two steps down so a long id
+   does not dominate the header. */
+.sop-h1--id { font-size: 22px; }
 .sop-sub { font-size: 15px; }
 .sop-h2 { font-size: 18.5px; }
 .sop-h2 .q-icon { font-size: 19px; }
@@ -850,6 +969,7 @@ body.body--dark { font-size: 16px; line-height: 1.55; }
 .sop-jobcard { padding: 13px 15px 11px 17px; gap: 8px; }
 .sop-jobcard__id { font-size: 13.5px; }
 .sop-jobcard__meta { font-size: 13.5px; }
+.sop-jobcard__harvest, .sop-listrow__harvest { font-size: 15px; }
 
 .sop-metric { font-size: 13px; padding: 5px 13px; }
 .sop-metric b { font-size: 16px; }
@@ -1017,6 +1137,95 @@ def outline_button(
     return button
 
 
+def icon_button(
+    icon: str,
+    label: str,
+    *,
+    on_click: Callable[[], None] | None = None,
+    dense: bool = True,
+    tone: str = "",
+) -> ui.button:
+    """An icon-only control that still has a name.
+
+    Thirteen icon-only buttons used to carry a tooltip and nothing else, so a
+    screen reader announced "button" and the tooltip was not reliably exposed.
+    The accessible name and the tooltip are the same string here, so they can
+    never drift apart.
+
+    ``tone``: ``""`` (neutral), ``danger`` (quiet at rest, red on hover — see
+    ``.sop-danger``) or ``alert`` (red always, for a control whose whole job is
+    to stop something that is running).
+    """
+    name = i18n.t(label)
+    button = ui.button(icon=icon, on_click=on_click)
+    button.props(
+        ("flat color=red" if tone == "alert" else "flat color=none")
+        + (" dense" if dense else "")
+        + f' aria-label="{escape(name)}"',
+    )
+    if tone == "danger":
+        button.classes("sop-danger")
+    button.tooltip(name)
+    return button
+
+
+def section_head(
+    title: str,
+    *,
+    icon: str = "",
+    count: int | None = None,
+    hint: str = "",
+) -> None:
+    """A page-level section heading: icon, title, optional count, optional hint.
+
+    Four copies of this row existed (two of them on the same page). The count
+    is a number, never prose, so it renders as a badge.
+    """
+    with ui.row().classes("sop-section-head"):
+        if icon:
+            ui.icon(icon)
+        ui.label(i18n.t(title)).classes("sop-h2")
+        if count is not None:
+            ui.html(f'<span class="sop-section-head__count">{int(count)}</span>')
+        if hint:
+            ui.space()
+            ui.label(i18n.t(hint)).classes("sop-hint")
+
+
+def kv_rows(rows: list[tuple[str, str]]) -> None:
+    """Label → value rows, the one layout for "a fact about this job".
+
+    The detail panel and the harvest output both hand-rolled a fixed-width
+    label column (96px in one, 150px in the other) around the same idea.
+    """
+    with ui.element("dl").classes("sop-kv"):
+        for key, value in rows:
+            ui.html(f"<dt>{escape(i18n.t(key))}</dt>")
+            ui.html(f"<dd>{escape(str(value))}</dd>")
+
+
+def code_block(
+    text: str,
+    *,
+    max_height: str = "",
+    strong: bool = False,
+) -> ui.label:
+    """A value meant to be read and copied: a path, a traceback, a digest.
+
+    Two call sites used to paste eight inline declarations each, differing
+    only by ``max-height``; the empty-state detail chip was a third variant.
+    """
+    classes = "sop-code text-xs"
+    if max_height:
+        classes += " sop-code--scroll"
+    if strong:
+        classes += " font-semibold"
+    label = ui.label(text).classes(classes)
+    if max_height:
+        label.style(f"max-height:{max_height}")
+    return label
+
+
 def group_label(text: str) -> None:
     """A sub-section marker inside a panel body (rule to the right)."""
     ui.label(i18n.t(text)).classes("sop-group")
@@ -1039,12 +1248,13 @@ def notice(
     asynchronous news ("launch blocked", "run failed"), and without a live
     region none of it reaches a screen reader.
     """
-    icons = {"info": "info", "ok": "check_circle", "warn": "warning", "bad": "error"}
+    from services.webui import icons
+
     role = 'role=alert aria-live=assertive' if kind == "bad" else 'role=status aria-live=polite'
     with ui.row().classes(
         f"sop-notice sop-notice--{kind} items-start flex-wrap",
     ).props(role) as row:
-        ui.icon(icon or icons.get(kind, "info"))
+        ui.icon(icon or icons.TONE_ICONS.get(kind, icons.INFO))
         ui.label(i18n.t(text)).classes("sop-notice__text grow")
         if action is not None:
             action()
@@ -1070,13 +1280,9 @@ def empty_state(
         ui.label(i18n.t(title)).classes("sop-empty__title")
         ui.label(i18n.t(body)).classes("sop-empty__body")
         if detail:
-            ui.label(detail).classes("mono text-xs").style(
-                "color:var(--sop-text-3);background:var(--sop-surface-2);"
-                "border:1px solid var(--sop-line);border-radius:6px;"
-                "padding:3px 10px;max-width:100%;overflow-wrap:anywhere",
-            )
+            code_block(detail)
         if action is not None and action_label:
-            ui.button(i18n.t(action_label), on_click=action).props("outline dense")
+            outline_button(action_label, on_click=action)
 
 
 @contextlib.contextmanager
@@ -1105,12 +1311,16 @@ def fold(
 __all__ = [
     "CSS",
     "apply",
+    "code_block",
     "empty_state",
     "fold",
     "group_label",
     "hint",
+    "icon_button",
+    "kv_rows",
     "notice",
     "outline_button",
     "page_header",
     "panel",
+    "section_head",
 ]
