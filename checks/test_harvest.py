@@ -166,6 +166,64 @@ def test_collected_runs_sees_folders_a_live_harvest_adds(tmp_path):
     assert set(hv.collected_runs([batch])) == {"run_aaaa1111", "run_bbbb2222"}
 
 
+def test_scan_reports_folders_the_mark_could_not_use(tmp_path):
+    """A moved or deleted location must not read as "never collected"."""
+    batch = tmp_path / "harvest_20261112_090000"
+    batch.mkdir()
+    (batch / "study_a__run_aaaa1111").mkdir()
+    workspace = tmp_path / "study_workspace"
+    workspace.mkdir()
+    (workspace / "study_b__run_bbbb2222").mkdir()  # would be a false mark
+
+    found, problems = hv.scan_harvest_dirs([batch, workspace, tmp_path / "gone"])
+
+    assert set(found) == {"run_aaaa1111"}
+    assert len(problems) == 2
+    assert any("not a harvest batch folder" in problem for problem in problems)
+    assert any("gone" in problem for problem in problems)
+
+
+def test_same_batch_name_in_two_locations_never_flips(tmp_path):
+    """Equal batch names tie-break on the full path, not the set's hash order."""
+    first = tmp_path / "loc_a" / "harvest_20261112_090000"
+    second = tmp_path / "loc_b" / "harvest_20261112_090000"
+    for batch in (first, second):
+        batch.mkdir(parents=True)
+        (batch / "study_a__run_aaaa1111").mkdir()
+
+    forward, problems = hv.scan_harvest_dirs([first, second])
+    backward, _ = hv.scan_harvest_dirs([second, first])
+
+    assert problems == []
+    assert forward == backward
+    assert forward["run_aaaa1111"].startswith(str(second))
+
+
+def test_page_reports_harvest_folders_it_could_not_use(tmp_path):
+    from types import SimpleNamespace
+
+    from services.webui.pages.harvest import _load_runs_and_problems
+
+    store = _make_store(
+        tmp_path,
+        {
+            "run_aaaa1111": _run_state(tmp_path / "study_a"),
+            "harvest_x": {
+                "type": "harvest",
+                "state": "SUCCESS",
+                "config": {"harvest_dir": str(tmp_path / "harvest_20261112_090000")},
+                "updated_at": time.time(),
+            },
+        },
+    )
+
+    runs, problems = _load_runs_and_problems(SimpleNamespace(store=store))
+
+    assert [run["id"] for run in runs] == ["run_aaaa1111"]
+    assert runs[0]["harvest_dir"] == ""
+    assert problems and "harvest_20261112_090000" in problems[0]
+
+
 def test_harvest_batch_dir_prefers_the_explicit_folder(tmp_path):
     """Both the run board and the harvester page mark from this one field."""
     assert hv.harvest_batch_dir(

@@ -14,10 +14,10 @@ from services.jobs.harvest import (
     DEFAULT_HARVEST_PROMPT,
     HARVEST_JOB_TYPE,
     HARVESTABLE_STATES,
-    collected_runs,
     harvest_batch_dir,
     make_batch_dir,
     match_query,
+    scan_harvest_dirs,
     search_text,
 )
 from services.webui import i18n, icons, theme
@@ -47,14 +47,16 @@ def _filter_states(key: str) -> frozenset[str]:
     return frozenset({key})
 
 
-def _load_runs(manager) -> list[dict]:
-    """Finished run records plus the harvest mark the run board also shows.
+def _load_runs_and_problems(manager) -> tuple[list[dict], list[str]]:
+    """Finished run records, their harvest mark, and what broke the mark.
 
     ``harvest_dir`` comes from the same reverse link the run board uses:
-    :func:`collected_runs` reads the per-run folders under every harvest
+    :func:`scan_harvest_dirs` reads the per-run folders under every harvest
     batch, so a run that was already harvested (even by a harvest that later
     failed) is marked here too. One store walk answers both questions — the
-    harvest records are in the same listing.
+    harvest records are in the same listing. The second element names every
+    harvest folder the mark could not be built from, so a moved or deleted
+    location is visible instead of silently reading as "never collected".
     """
     runs: list[dict] = []
     harvest_dirs: list[str] = []
@@ -78,7 +80,7 @@ def _load_runs(manager) -> list[dict]:
             "search": search_text(job_id, state),
             "workspace_exists": bool(workspace) and Path(workspace).is_dir(),
         })
-    collected = collected_runs(harvest_dirs)
+    collected, problems = scan_harvest_dirs(harvest_dirs)
     for run in runs:
         harvest_dir = collected.get(run["id"], "")
         run["harvest_dir"] = harvest_dir
@@ -87,7 +89,12 @@ def _load_runs(manager) -> list[dict]:
             # "type to select" also answers "which runs went into that batch".
             run["search"] += "\n" + harvest_dir.lower()
     runs.sort(key=lambda run: -float(run["state"].get("updated_at") or 0))
-    return runs
+    return runs, problems
+
+
+def _load_runs(manager) -> list[dict]:
+    """The selection rows alone; the mark's problems are dropped."""
+    return _load_runs_and_problems(manager)[0]
 
 
 def _run_meta(run: dict) -> str:
@@ -122,9 +129,10 @@ def _default_location() -> str:
 class HarvesterPanel:
     """Selection list + prompt/location form for one harvest launch."""
 
-    def __init__(self, manager, runs: list[dict]):
+    def __init__(self, manager, runs: list[dict], problems=()):
         self.manager = manager
         self.runs = runs
+        self.problems = list(problems)
         self.selected: set[str] = set()
         self._build()
 
@@ -152,6 +160,22 @@ class HarvesterPanel:
                     i18n.t("Clear"), on_click=self._clear,
                 ).props("dense flat")
             self.count_label = ui.label("").classes("sop-hint")
+            if self.problems:
+                # A mark that silently vanished reads as "never collected" and
+                # buys a duplicate harvest; name the folders instead.
+                ui.label(
+                    i18n.tr(
+                        "{n} harvest folder(s) could not be used for the "
+                        "collected mark:",
+                        n=len(self.problems),
+                    ),
+                ).classes("sop-hint")
+                for problem in self.problems[:5]:
+                    ui.label(problem).classes("sop-hint mono text-xs")
+                if len(self.problems) > 5:
+                    ui.label(
+                        i18n.tr("… and {n} more", n=len(self.problems) - 5),
+                    ).classes("sop-hint")
             if self.runs:
                 # The list is rebuilt whenever the query/filter changes; the
                 # scroll position is remembered so a rebuild does not throw
@@ -433,13 +457,14 @@ async def render(job_id: str = "") -> None:
         "root index and a batch summary — then hand the folder to a reader.",
         kicker="Distil",
     )
-    runs = await nicegui_run.io_bound(_load_runs, manager)
-    if runs is None:
+    loaded = await nicegui_run.io_bound(_load_runs_and_problems, manager)
+    if loaded is None:
         # io_bound returns None when the call is cancelled (client dropped
         # mid-render) or the app is shutting down; HarvesterPanel iterates
         # the list, so feeding it None crashed the page render.
         return
-    HarvesterPanel(manager, runs)
+    runs, problems = loaded
+    HarvesterPanel(manager, runs, problems)
 
     theme.section_head(
         "Harvest Board",

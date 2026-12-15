@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from html import escape
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import ClassVar
 from nicegui import run as nicegui_run
 from nicegui import ui
 
-from services.jobs.harvest import HARVEST_JOB_TYPE, collected_runs, harvest_batch_dir
+from services.jobs.harvest import HARVEST_JOB_TYPE, harvest_batch_dir, scan_harvest_dirs
 from services.jobs.job_states import (
     ACTIVE_JOB_STATES,
     ATTENTION_JOB_STATES,
@@ -26,6 +27,8 @@ from services.webui.components.kit import (
 from services.webui.layout import format_status_pill
 from services.webui.log_format import workspace_name, workspace_path
 from services.webui.ui_state import state_expansion, stored_expansion
+
+logger = logging.getLogger(__name__)
 
 
 def may_pause_autorefresh(
@@ -94,6 +97,8 @@ class JobBoard:
     # every read needs a map even when __init__ never ran. The harvest board
     # never scans one; the empty answers "not harvested".
     _collected: ClassVar[dict[str, str]] = {}
+    _harvest_problems: ClassVar[list[str]] = []
+    _harvest_problem_signature: ClassVar[tuple[str, ...]] = ()
 
     def __init__(
         self,
@@ -119,6 +124,11 @@ class JobBoard:
         # Run-board only: run id -> its per-run harvest folder ("already
         # collected"), rebuilt by every scan.
         self._collected = {}
+        # Harvest folders the mark could not be built from; surfaced, never
+        # dropped silently (a moved location otherwise reads as "not
+        # collected" and buys a duplicate harvest).
+        self._harvest_problems: list[str] = []
+        self._harvest_problem_signature: tuple[str, ...] = ()
 
         self._build_filters()
         self._empty_signature = None
@@ -229,7 +239,11 @@ class JobBoard:
         # Only a RUN's history card can be marked: harvest records are never
         # harvested themselves, so that board skips the directory scans.
         if self.job_type == "run":
-            self._collected = collected_runs(harvest_dirs)
+            self._collected, self._harvest_problems = scan_harvest_dirs(harvest_dirs)
+            signature = tuple(self._harvest_problems)
+            if signature and signature != self._harvest_problem_signature:
+                logger.warning("harvest mark incomplete: %s", "; ".join(signature))
+            self._harvest_problem_signature = signature
         jobs.sort(key=lambda j: j["status"].get("updated_at", 0), reverse=True)
         return jobs, unreadable
 
@@ -599,6 +613,12 @@ class JobBoard:
         )
         if not more:
             text += i18n.t(" — all shown")
+        if self._harvest_problems:
+            text += i18n.tr(
+                " · {n} harvest folder(s) unusable — collected marks may be "
+                "incomplete",
+                n=len(self._harvest_problems),
+            )
         self.history_count_label.set_text(text)
         self.history_more_button.set_text(
             i18n.tr("Show {n} more", n=min(_HISTORY_PAGE, total - shown)),

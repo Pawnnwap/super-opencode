@@ -55,6 +55,10 @@ REPORT_FILENAMES = (
 _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 # The job-id tail :func:`run_slug` appends, plus unique_child's "-2" suffix.
 _SLUG_JOB_RE = re.compile(r"__(run_[0-9a-z]+?)(?:-\d+)?$")
+# What :func:`make_batch_dir` creates. A record pointing anywhere else is a
+# mis-pointed record, not a batch: scanning it could mark runs from folders
+# that never were harvest output.
+_BATCH_DIR_RE = re.compile(r"^harvest_\d{8}_\d{6}(?:-\d+)?$")
 _REPORT_INLINE_LIMIT = 8000
 
 
@@ -122,8 +126,10 @@ def harvest_batch_dir(state: dict[str, Any]) -> str:
     return str(config.get("harvest_dir") or config.get("workspace") or "")
 
 
-def collected_runs(harvest_dirs: Iterable[str | Path]) -> dict[str, str]:
-    """Map run id -> its per-run harvest folder for every collected run.
+def scan_harvest_dirs(
+    harvest_dirs: Iterable[str | Path],
+) -> tuple[dict[str, str], list[str]]:
+    """Map run id -> its per-run harvest folder, plus what could not be used.
 
     The job store keeps no back-reference from a run to its harvest; the
     per-run folder is the durable evidence, because :func:`write_run_baseline`
@@ -133,26 +139,44 @@ def collected_runs(harvest_dirs: Iterable[str | Path]) -> dict[str, str]:
     skipped or never-reached run is listed there without a folder.
 
     When a run was harvested twice the later batch wins; batch names are
-    timestamped, so iterating them sorted is chronological. Scanned on every
-    call, deliberately: NTFS does not reliably bump a directory's mtime when
-    a child is created (measured 2026-11-19), so an mtime cache would hide
-    the folders a LIVE harvest adds.
+    timestamped, so iterating them sorted is chronological. Two locations can
+    hold the same batch name (a batch copied to a new location, two launches
+    in one second), and a set's iteration order is hash-dependent - the full
+    path is the tie-break, so the winner never flips between processes.
+    Scanned on every call, deliberately: NTFS does not reliably bump a
+    directory's mtime when a child is created (measured 2026-11-19), so an
+    mtime cache would hide the folders a LIVE harvest adds.
+
+    ``problems`` names every candidate the mark could not be built from: a
+    path that is not a harvest batch folder, and a batch folder that cannot
+    be read. Nothing is dropped silently - a harvest location that was moved,
+    renamed or deleted otherwise looks exactly like "this run was never
+    collected", and the operator harvests it a second time.
     """
     found: dict[str, str] = {}
+    problems: list[str] = []
     batches = sorted(
         {str(dir or "").strip() for dir in harvest_dirs} - {""},
-        key=os.path.basename,
+        key=lambda raw: (os.path.basename(raw), raw),
     )
     for raw in batches:
+        if not _BATCH_DIR_RE.match(os.path.basename(raw)):
+            problems.append(f"{raw}: not a harvest batch folder")
+            continue
         try:
             with os.scandir(raw) as entries:
                 for item in entries:
                     match = _SLUG_JOB_RE.search(item.name)
                     if match and item.is_dir():
                         found[match.group(1)] = item.path
-        except OSError:
-            continue
-    return found
+        except OSError as exc:
+            problems.append(f"{raw}: {exc.strerror or exc}")
+    return found, problems
+
+
+def collected_runs(harvest_dirs: Iterable[str | Path]) -> dict[str, str]:
+    """The mark map alone; :func:`scan_harvest_dirs` also reports problems."""
+    return scan_harvest_dirs(harvest_dirs)[0]
 
 
 def make_batch_dir(location: str | Path, now: float | None = None) -> Path:
@@ -407,6 +431,7 @@ __all__ = [
     "run_agent_prompt",
     "run_report",
     "run_slug",
+    "scan_harvest_dirs",
     "search_text",
     "synthesis_prompt",
     "unique_child",
