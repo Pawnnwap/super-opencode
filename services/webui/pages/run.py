@@ -166,28 +166,44 @@ def _render_launch_form(
                 i18n.t("How each parallel instance's workspace is seeded."),
             ).classes("w-72")
 
+        def _launch_batch(
+            count: int, *, init_mode: str, plan_rounds: int, occam: bool, skills: bool,
+        ) -> list[str]:
+            from services.webui.batch_launch import launch_study_batch
+
+            save_and_apply_settings()
+            sync_max_parallel_jobs()
+            _batch_id, job_ids, _cfgs = launch_study_batch(
+                app_state.as_mapping(),
+                get_job_manager(),
+                workspace,
+                count,
+                init_mode=init_mode,
+                plan_mode_rounds=plan_rounds,
+                enable_occam_razor=occam,
+                enable_supervisor_skills=skills,
+            )
+            return job_ids
+
         async def _launch() -> None:
-            # Disabling is brief here — the enqueue is fast — but it stops a
-            # rapid double click from launching the same task twice before
-            # the browser leaves the page.
+            # The enqueue walks the whole job store and builds configs; it
+            # runs off the event loop (io_bound) so serving keeps going while
+            # it works. The button stays disabled until it settles - a rapid
+            # double click cannot launch the same task twice.
             async with busy_buttons(launch_button):
                 count = int(replicas.value or 1)
                 try:
                     if count > 1:
-                        from services.webui.batch_launch import launch_study_batch
-
-                        save_and_apply_settings()
-                        sync_max_parallel_jobs()
-                        _batch_id, job_ids, _cfgs = launch_study_batch(
-                            app_state.as_mapping(),
-                            get_job_manager(),
-                            workspace,
+                        job_ids = await nicegui_run.io_bound(
+                            _launch_batch,
                             count,
                             init_mode=str(init_mode.value or "copy"),
-                            plan_mode_rounds=int(plan_rounds.value or 0),
-                            enable_occam_razor=bool(occam.value),
-                            enable_supervisor_skills=bool(skills.value),
+                            plan_rounds=int(plan_rounds.value or 0),
+                            occam=bool(occam.value),
+                            skills=bool(skills.value),
                         )
+                        if job_ids is None:
+                            return
                         ui.notify(
                             i18n.tr(
                                 "Batch launched: {n} instance(s)",
@@ -196,12 +212,15 @@ def _render_launch_form(
                         )
                         target = f"/run/{job_ids[0]}"
                     else:
-                        job_id = _launch_run(
+                        job_id = await nicegui_run.io_bound(
+                            _launch_run,
                             workspace,
                             int(plan_rounds.value or 0),
                             bool(occam.value),
                             bool(skills.value),
                         )
+                        if job_id is None:
+                            return
                         target = f"/run/{job_id}"
                 # BOTH branches need this, not just the batch one. Every way a
                 # launch fails is a filesystem/settings failure (``shutil.Error``

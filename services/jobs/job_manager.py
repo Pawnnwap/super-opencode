@@ -3,6 +3,7 @@ import os
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -38,6 +39,10 @@ logger = logging.getLogger(__name__)
 # died in under a second with "codex not found", burning them as FAILED.
 _CODEX_PROBE_TTL_SECONDS = 30.0
 _codex_probe: dict[str, Any] = {"at": 0.0, "path": "", "error": ""}
+
+# Per-store (mtime, size) parse cache for the enqueue collision scan, keyed
+# weakly so test doubles recreated per test never see a previous store's rows.
+_scan_cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 _codex_blocked_logged: set[str] = set()
 
 
@@ -140,15 +145,32 @@ def assert_workspace_free(store: JobStateStore, workspace: Path) -> None:
     would race the run for ``.opencode/sessions``. The caller holds its
     manager's lock so the scan and the following PENDING write are atomic
     (two concurrent enqueues for one workspace must not both pass).
+
+    The scan reuses a per-store parse cache when the store offers one
+    (the board and shell use the same (mtime, size) trick in layout.py):
+    only files whose stat changed are re-read, so a repeat enqueue stats
+    its way past the history instead of parsing all of it on the caller's
+    thread.
     """
-    for job_id in store.list_jobs():
-        state = store.get_job_state(job_id)
+    try:
+        cache = _scan_cache.setdefault(store, {})
+    except TypeError:  # not weak-referenceable: scan uncached
+        cache = None
+    job_ids = store.list_jobs()
+    for job_id in job_ids:
+        if cache is not None and hasattr(store, "get_job_state_cached"):
+            state = store.get_job_state_cached(job_id, cache)
+        else:
+            state = store.get_job_state(job_id)
         if state and state.get("state") in ACTIVE_JOB_STATES:
             existing = Path(state.get("config", {}).get("workspace", "")).resolve()
             if existing == workspace:
                 raise ValueError(
                     f"Another task is already active in this workspace: {workspace}",
                 )
+    if cache is not None:
+        for dead in set(cache) - set(job_ids):
+            cache.pop(dead, None)
 
 
 class JobManager:

@@ -119,8 +119,9 @@ def _risky_calls_enclosed_by(path: str, func_name: str) -> set[str]:
         # raises ValueError (workspace collision), OSError (store write),
         # KeyError (missing setting).
         ("services/webui/pages/run.py", "_launch", "_launch_run"),
-        # batch path shares the same handler; keep both assertions honest.
-        ("services/webui/pages/run.py", "_launch", "launch_study_batch"),
+        # Both launch branches run through io_bound: the worker's exception
+        # re-raises at the await, so _launch's broad guard covers it.
+        ("services/webui/pages/run.py", "_launch", "_launch_batch"),
         # _persist writes the facts file -> OSError, after rows were redrawn.
         ("services/webui/components/feasibility_panel.py", "_generate", "_persist"),
         # apply_generation + _profile_sync write profile/ignore files.
@@ -128,9 +129,12 @@ def _risky_calls_enclosed_by(path: str, func_name: str) -> set[str]:
         ("services/webui/pages/wizard.py", "_auto_generate", "_profile_sync"),
         # temp-dir mkdir / OpenAI() construction sit outside the probe guards.
         ("services/webui/pages/wizard.py", "_run", "test_agent_connectivity"),
-        # config build + enqueue: OSError / KeyError beyond ValueError.
-        ("services/webui/pages/harvest.py", "_launch", "enqueue_job"),
-        ("services/webui/pages/harvest.py", "_launch", "build_supervisor_config"),
+        # config build + enqueue moved to the off-loop helper; _launch must
+        # still pass it through io_bound inside its broad guard.
+        ("services/webui/pages/harvest.py", "_launch", "_enqueue_batch"),
+        # OSError / KeyError beyond ValueError inside the helper itself.
+        ("services/webui/pages/harvest.py", "_enqueue_batch", "enqueue_job"),
+        ("services/webui/pages/harvest.py", "_enqueue_batch", "build_supervisor_config"),
     ],
 )
 def test_handler_has_a_broad_guard(path, func, risky):
@@ -147,11 +151,21 @@ def test_handler_has_a_broad_guard(path, func, risky):
 def test_run_launch_guards_both_branches_not_just_the_batch():
     """The regression's exact shape: only the batch branch was guarded."""
     enclosed = _risky_calls_enclosed_by("services/webui/pages/run.py", "_launch")
-    assert "launch_study_batch" in enclosed
+    assert "_launch_batch" in enclosed
     assert "_launch_run" in enclosed, (
         "the single-instance path must be guarded too — that is the branch the "
         "operator's Launch click actually took"
     )
+
+
+def test_batch_launch_body_lives_off_loop():
+    """The batch body runs on the io_bound worker thread; the wiring
+    (_launch -> io_bound(_launch_batch) -> launch_study_batch) must stay,
+    so the store walk and config builds never sit on the event loop."""
+    calls, _broad = _guarded_calls("services/webui/pages/run.py", "_launch_batch")
+    for risky in ("launch_study_batch", "save_and_apply_settings",
+                  "sync_max_parallel_jobs"):
+        assert risky in calls, f"_launch_batch no longer runs {risky}"
 
 
 def test_no_bare_narrow_guard_around_launch_work():

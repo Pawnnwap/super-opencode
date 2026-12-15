@@ -22,10 +22,11 @@ from services.jobs.harvest import (
 )
 from services.webui import i18n, icons, theme
 from services.webui.components.board import JobBoard
+from services.webui.components.busy import busy_buttons
 from services.webui.components.kit import harvested_mark
 from services.webui.jobs import get_job_manager, sync_max_parallel_jobs
 from services.webui.launch import render_live_screen, save_and_apply_settings
-from services.webui.layout import format_status_pill
+from services.webui.layout import _store_snapshot, format_status_pill
 from services.webui.state import app_state
 
 _FILTERS = {
@@ -57,8 +58,11 @@ def _load_runs(manager) -> list[dict]:
     """
     runs: list[dict] = []
     harvest_dirs: list[str] = []
-    for job_id in manager.store.list_jobs():
-        state = manager.store.get_job_state(job_id) or {}
+    # The shared cached snapshot, not a raw list_jobs walk: with 800+ job
+    # files the uncached parse took seconds, the browser dropped the page
+    # mid-render, and the cancelled io_bound returned None into the panel.
+    # Same source the shell and run page read (TTL + per-file parse cache).
+    for job_id, state in _store_snapshot(manager).items():
         record_type = state.get("type")
         if record_type == HARVEST_JOB_TYPE:
             harvest_dirs.append(harvest_batch_dir(state))
@@ -326,8 +330,46 @@ class HarvesterPanel:
 
     # ------------------------------------------------------------- launch --
 
-    def _launch(self) -> None:
-        job_ids = [run["id"] for run in self.runs if run["id"] in self.selected]
+    def _enqueue_batch(
+        self, job_ids: tuple[str, ...], batch: Path, location: str, prompt: str,
+    ) -> str:
+        """The off-loop half of the launch: settings, config build, enqueue.
+
+        The enqueue's collision scan walks the whole job store; on the loop
+        thread that froze serving for 40s+ while jobs streamed logs to the
+        same directory (2026-12-15). Runs on the io_bound worker thread.
+        """
+        app_state["harvest_prompt"] = prompt
+        app_state["harvest_dir"] = location
+        save_and_apply_settings()
+        sync_max_parallel_jobs()
+        # Config build + enqueue can fail with OSError (job store write) or
+        # KeyError (a missing setting) as well as the workspace-collision
+        # ValueError. Only ValueError was caught, so the rest escaped to
+        # NiceGUI's default handler - a stderr line the browser never shows -
+        # leaving the operator with a Harvest click that silently did nothing.
+        try:
+            config = build_supervisor_config(
+                app_state.as_mapping(),
+                protocol_path=batch / "protocol.md",
+                workspace=batch,
+                harvest_job_ids=job_ids,
+                harvest_prompt=prompt,
+                harvest_dir=str(batch),
+            )
+            job_id = self.manager.enqueue_job(HARVEST_JOB_TYPE, config)
+        except Exception:
+            try:
+                batch.rmdir()
+            except OSError:
+                pass
+            raise
+        return job_id
+
+    async def _launch(self) -> None:
+        job_ids = tuple(
+            run["id"] for run in self.runs if run["id"] in self.selected
+        )
         if not job_ids:
             ui.notify(
                 i18n.t("Select at least one finished run."), type="warning",
@@ -349,39 +391,27 @@ class HarvesterPanel:
             )
             return
 
-        app_state["harvest_prompt"] = prompt
-        app_state["harvest_dir"] = location
-        save_and_apply_settings()
-        sync_max_parallel_jobs()
-        # Config build + enqueue can fail with OSError (job store write) or
-        # KeyError (a missing setting) as well as the workspace-collision
-        # ValueError. Only ValueError was caught, so the rest escaped to
-        # NiceGUI's default handler - a stderr line the browser never shows -
-        # leaving the operator with a Harvest click that silently did nothing.
-        try:
-            config = build_supervisor_config(
-                app_state.as_mapping(),
-                protocol_path=batch / "protocol.md",
-                workspace=batch,
-                harvest_job_ids=tuple(job_ids),
-                harvest_prompt=prompt,
-                harvest_dir=str(batch),
-            )
-            job_id = self.manager.enqueue_job(HARVEST_JOB_TYPE, config)
-        except Exception as exc:  # noqa: BLE001 - must never be silent
-            ui.notify(
-                i18n.tr(
-                    "Harvest launch failed: {detail}",
-                    detail=f"{type(exc).__name__}: {str(exc)[:400]}",
-                ),
-                type="negative",
-            )
+        async with busy_buttons(self.launch_button):
             try:
-                batch.rmdir()
-            except OSError:
-                pass
+                job_id = await nicegui_run.io_bound(
+                    self._enqueue_batch, job_ids, batch, location, prompt,
+                )
+            except Exception as exc:  # noqa: BLE001 - must never be silent
+                ui.notify(
+                    i18n.tr(
+                        "Harvest launch failed: {detail}",
+                        detail=f"{type(exc).__name__}: {str(exc)[:400]}",
+                    ),
+                    type="negative",
+                )
+                return
+        if job_id is None:
+            # The off-loop call was cancelled (client dropped mid-launch) or
+            # the app is shutting down; io_bound returns None, not a job id.
             return
-        ui.notify(i18n.tr("Harvest launched: {id} → {path}", id=job_id, path=batch))
+        ui.notify(
+            i18n.tr("Harvest launched: {id} → {path}", id=job_id, path=batch),
+        )
         ui.navigate.to(f"/harvest/{job_id}")
 
 
@@ -404,6 +434,11 @@ async def render(job_id: str = "") -> None:
         kicker="Distil",
     )
     runs = await nicegui_run.io_bound(_load_runs, manager)
+    if runs is None:
+        # io_bound returns None when the call is cancelled (client dropped
+        # mid-render) or the app is shutting down; HarvesterPanel iterates
+        # the list, so feeding it None crashed the page render.
+        return
     HarvesterPanel(manager, runs)
 
     theme.section_head(
