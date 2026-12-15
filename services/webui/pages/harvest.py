@@ -442,7 +442,7 @@ class HarvesterPanel:
 async def render(job_id: str = "") -> None:
     manager = get_job_manager()
     if job_id:
-        render_live_screen(
+        await render_live_screen(
             manager,
             job_id,
             job_type=HARVEST_JOB_TYPE,

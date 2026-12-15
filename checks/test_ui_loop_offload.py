@@ -145,10 +145,12 @@ def test_shell_reads_the_store_through_one_shared_snapshot():
     body = src.split("def active_jobs")[1].split("\ndef ", 1)[0]
     assert "_store_snapshot(" in body, "active_jobs still walks the store"
     assert ".list_jobs()" not in body
-    # The detail page's sibling switcher shares it too.
+    # The detail page's sibling switcher shares it too — off the event loop,
+    # like the shell: a batch launch navigates straight to the detail page
+    # while its own copies and record writes saturate the disk.
     screen = _read("services", "webui", "components", "live_screen.py")
     switcher = screen.split("def _render_switcher")[1].split("\n    def ", 1)[0]
-    assert "_store_snapshot(" in switcher
+    assert "io_bound(_store_snapshot" in switcher
     assert ".list_jobs()" not in switcher
 
 

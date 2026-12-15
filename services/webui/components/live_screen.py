@@ -52,7 +52,7 @@ class LiveJobScreen:
 
     # ------------------------------------------------------------------ #
 
-    def render(self) -> None:
+    async def render(self) -> None:
         # Capped tail. Events are headline-sized since the write-time
         # recorder landed, so 2000 covers a full run's stream; the true full
         # history stays on disk (max_logs=None) for the download button.
@@ -72,7 +72,7 @@ class LiveJobScreen:
 
         state = status["state"]
         self._render_header(status, state)
-        self._render_switcher(status, state)
+        await self._render_switcher(status, state)
         # Report slot sits ABOVE the live stream: once a job finishes, its
         # report is the primary content, not an appendix below the logs.
         # The failure slot comes first: when a run dies, "why" outranks
@@ -223,16 +223,19 @@ class LiveJobScreen:
                     # the folder from the job record, never from the request.
                     open_folder_button(self.job_id)
 
-    def _render_switcher(self, status: dict, state: str) -> None:
+    async def _render_switcher(self, status: dict, state: str) -> None:
         # Summaries only (no logs) and read ONCE per job: this widget used to
         # call get_job_status in the scan, in fmt() and in the sort key, i.e.
         # full log-file parses O(N log N) times per refresh. It now reads the
-        # shell's shared snapshot: the store holds hundreds of summary files
-        # and walking them here blocked the event loop on every detail page.
+        # shell's shared snapshot — on a worker thread, like the shell and the
+        # board: a batch launch navigates straight here while its own copies
+        # and record writes saturate the disk, and the walk used to run on the
+        # event loop and freeze the page for the length of that queue.
         from services.webui.layout import _store_snapshot
 
+        snapshot = await nicegui_run.io_bound(_store_snapshot, self.job_manager)
         siblings: dict[str, dict] = {}
-        for job_id, sibling in _store_snapshot(self.job_manager).items():
+        for job_id, sibling in snapshot.items():
             if sibling.get("type") != self.job_type:
                 continue
             if sibling.get("state") in ACTIVE_JOB_STATES or job_id == self.job_id:

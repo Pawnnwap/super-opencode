@@ -108,7 +108,7 @@ def require_workspace(
     return None
 
 
-def render_live_screen(
+async def render_live_screen(
     manager,
     job_id: str,
     *,
@@ -119,7 +119,8 @@ def render_live_screen(
     """Render one job's live screen, or the "not found" notice.
 
     Both detail pages repeated this lookup/type check verbatim; the only
-    differences are the arguments.
+    differences are the arguments. Async because the screen's sibling
+    switcher reads the store snapshot on a worker thread.
     """
     from services.webui import icons
     from services.webui.components.live_screen import LiveJobScreen
@@ -137,7 +138,7 @@ def render_live_screen(
             action=lambda: ui.navigate.to(base_path),
         )
         return
-    LiveJobScreen(
+    await LiveJobScreen(
         manager,
         job_type=job_type,
         job_id=job_id,

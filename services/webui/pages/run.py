@@ -263,7 +263,7 @@ async def render(job_id: str = "") -> None:
         # Viewing an existing job must never depend on the CURRENT workspace
         # resolving: history is history. (The live screen reads the folder
         # from the job record, not from the settings.)
-        render_live_screen(
+        await render_live_screen(
             manager,
             job_id,
             job_type="run",
