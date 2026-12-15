@@ -111,8 +111,6 @@ Completed phases: {completed_phases}
 {opencode_output}
 --- end ---
 
-{verdict_format}
-
 Focus your feedback on the current phase and remaining work."""
 
 JUDGE_PLAN_PROMPT = """\
@@ -272,7 +270,7 @@ def build_judge_prompt(
         "If ALL targets are met say 'all targets met'.\n"
         "Otherwise give clear, actionable feedback.\n"
     ),
-    postscript: str = f"Focus your feedback on the current phase and remaining work.\n\n{VERDICT_FORMAT}",
+    postscript: str = "Focus your feedback on the current phase and remaining work.",
 ) -> str:
     """Build a judge-style evaluation prompt."""
     parts = [preamble, ""]
@@ -307,11 +305,16 @@ def build_plan_judge_prompt(
             f"The coding agent is in PLAN MODE (round {plan_round}/{total_plan_rounds}). "
             "No code changes have been made yet — this is a planning-only phase.\n\n"
             "Review the plan below and provide actionable feedback to refine it. "
-            "Do NOT declare 'all targets met' during plan mode. Focus on:\n"
-            "  1. Correctness and completeness of the proposed approach\n"
-            "  2. Potential edge cases or missing steps\n"
-            "  3. Alignment with protocol requirements\n"
-            "  4. Sequencing and dependency issues\n"
+            "Do NOT declare 'all targets met' during plan mode. Go through the "
+            "protocol section by section and name every gap you find:\n"
+            "  1. INPUT — does the plan work from the task context and inputs the "
+            "protocol describes, or does it assume something the protocol never "
+            "gave it?\n"
+            "  2. TARGET — is every target covered by at least one concrete step? "
+            "Name any target with no step behind it.\n"
+            "  3. RESTRICTIONS — does any step cross a boundary the protocol "
+            "forbids? Name the step and the restriction it breaks.\n"
+            "  4. Edge cases, missing steps, and sequencing/dependency issues.\n"
         )
     parts = [preamble, ""]
     if step_context:

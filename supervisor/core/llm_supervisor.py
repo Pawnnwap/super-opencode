@@ -13,9 +13,6 @@ from supervisor.core.llm_support.chat import (
     chat as _chat_impl,
 )
 from supervisor.core.llm_support.chat import (
-    chat_with_retry as _chat_with_retry_impl,
-)
-from supervisor.core.llm_support.chat import (
     fit_request_to_budget as _fit_request_to_budget_impl,
 )
 from supervisor.core.llm_support.chat import (
@@ -409,22 +406,11 @@ class LLMSupervisor:
         is_intermediate: bool = False,
         history_content: str | None = None,
         omit_history: bool = False,
+        want_verdict: bool = False,
     ) -> SupervisorVerdict:
         return _chat_impl(
             self, user_content, is_intermediate, history_content, omit_history,
-        )
-
-    def _chat_with_retry(
-        self,
-        messages: list[dict],
-        record_content: str,
-        should_record_user: bool,
-    ) -> SupervisorVerdict:
-        return _chat_with_retry_impl(
-            self,
-            messages,
-            record_content,
-            should_record_user,
+            want_verdict=want_verdict,
         )
 
     def resume_chat(self, payload: dict) -> SupervisorVerdict:

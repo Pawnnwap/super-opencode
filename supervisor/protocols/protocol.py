@@ -40,10 +40,7 @@ class Protocol:
         return (
             "Strictly supervise the coding agent.\n"
             "Evaluate its output against the protocol below. "
-            "Give clear, actionable feedback when targets are not met.\n"
-            "When ALL targets are met, say exactly: 'all targets met'.\n"
-            "Every reply must end with a CRITERIA checklist ([MET]/[UNMET] per "
-            "target, with evidence), a NEXT_ACTION line, and a DONE: yes|no line.\n\n"
+            "Give clear, actionable feedback when targets are not met.\n\n"
             "## PROTOCOL\n\n"
             f"### INPUT\n{self.input_section}\n\n"
             f"### TARGET\n{self.target_section}\n\n"

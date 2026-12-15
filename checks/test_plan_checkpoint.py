@@ -202,10 +202,11 @@ def test_resume_flag_reads_the_checkpoint(tmp_path):
 def test_judge_plan_requests_a_checkpoint_with_round_and_output():
     seen: dict = {}
 
-    def fake_chat(msg, history_content=None):
+    def fake_chat(msg, history_content=None, **kwargs):
         from supervisor.core.llm_support import chat as chat_mod
 
         seen["meta"] = chat_mod._CHECKPOINT_META.get()
+        seen["kwargs"] = kwargs
         return SupervisorVerdict(
             raw="DONE: no\nfeedback: ok",
             all_targets_met=False,
@@ -225,4 +226,5 @@ def test_judge_plan_requests_a_checkpoint_with_round_and_output():
         "total": 2,
         "output": "plan output",
     }
+    assert seen["kwargs"].get("want_verdict") in (None, False)
     assert verdict.all_targets_met is False

@@ -28,7 +28,7 @@ def judge(supervisor, opencode_output: str) -> SupervisorVerdict:
     msg = build_judge_prompt(opencode_output, context_blocks=context_blocks)
     history_msg = build_judge_prompt(opencode_output, context_blocks="")
     with judge_phase("build"):
-        return supervisor._chat(msg, history_content=history_msg)
+        return supervisor._chat(msg, history_content=history_msg, want_verdict=True)
 
 
 def judge_with_step_context(
@@ -36,7 +36,7 @@ def judge_with_step_context(
     opencode_output: str,
     step_context: StepContext,
 ) -> SupervisorVerdict:
-    from supervisor.prompts import JUDGE_STEP_PROMPT, VERDICT_FORMAT
+    from supervisor.prompts import JUDGE_STEP_PROMPT
 
     protected_context, feedback_context = supervisor._get_evaluation_context()
     phases_str = (
@@ -64,7 +64,6 @@ def judge_with_step_context(
         feedback_context=feedback_context,
         protected_context=protected_context,
         opencode_output=opencode_output,
-        verdict_format=VERDICT_FORMAT,
     )
     history_msg = JUDGE_STEP_PROMPT.format(
         current_step=0 if omit_sc else step_context.current_step,
@@ -76,10 +75,9 @@ def judge_with_step_context(
         feedback_context="",
         protected_context="",
         opencode_output=opencode_output,
-        verdict_format="",
     )
     with judge_phase("build"):
-        return supervisor._chat(msg, history_content=history_msg)
+        return supervisor._chat(msg, history_content=history_msg, want_verdict=True)
 
 
 def judge_plan(
@@ -142,12 +140,9 @@ def judge_plan(
     with judge_phase("plan", plan_round, total_plan_rounds), judge_checkpoint(
         checkpoint,
     ):
-        verdict = supervisor._chat(msg, history_content=history_msg)
-    return SupervisorVerdict(
-        raw=verdict.raw,
-        all_targets_met=False,
-        feedback=verdict.feedback,
-    )
+        # No verdict contract: a plan round refines the plan, so the reply is
+        # plain feedback and can never come back as a completion verdict.
+        return supervisor._chat(msg, history_content=history_msg)
 
 
 def report_final_status(

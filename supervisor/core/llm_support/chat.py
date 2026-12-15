@@ -174,6 +174,7 @@ def _write_judge_checkpoint(
     user_content: str,
     should_record_user: bool,
     meta: dict,
+    want_verdict: bool = False,
 ) -> None:
     path = _checkpoint_path(supervisor)
     if path is None:
@@ -190,6 +191,7 @@ def _write_judge_checkpoint(
         "record_content": record_content,
         "user_content": user_content,
         "should_record_user": bool(should_record_user),
+        "want_verdict": bool(want_verdict),
         "created_at": datetime.now().astimezone().isoformat(),
     }
     try:
@@ -249,6 +251,7 @@ def resume_chat(supervisor, payload: dict) -> SupervisorVerdict:
         messages,
         record_content,
         should_record_user,
+        want_verdict=bool(payload.get("want_verdict", False)),
     )
     supervisor._last_judged_content = user_content
     supervisor._last_verdict = verdict
@@ -351,6 +354,7 @@ def chat(
     is_intermediate: bool = False,
     history_content: str | None = None,
     omit_history: bool = False,
+    want_verdict: bool = False,
 ) -> SupervisorVerdict:
     """One judge-model call.
 
@@ -359,7 +363,18 @@ def chat(
     protocol analysis) use it: replaying the judge's whole conversation into
     them was 62% of each suggestion call's payload — measured 78.8 KB median
     of history against 49.3 KB of actual content.
+
+    ``want_verdict`` is the output contract: True appends the CRITERIA /
+    NEXT_ACTION / DONE block to this request and parses the reply as a
+    verdict; False (the default) leaves the reply as plain text. The system
+    prompt carries no verdict vocabulary, so only calls that ask for one get
+    it — and only they can be repaired into one.
     """
+    if want_verdict:
+        from supervisor.prompts import VERDICT_FORMAT
+
+        user_content = f"{user_content}\n\n{VERDICT_FORMAT}"
+
     should_record_user = (
         not is_intermediate
         or not supervisor._compact_intermediate_steps
@@ -451,12 +466,14 @@ def chat(
             user_content,
             should_record_user,
             checkpoint_meta,
+            want_verdict,
         )
     verdict = chat_with_retry(
         supervisor,
         messages,
         record_content,
         should_record_user,
+        want_verdict=want_verdict,
     )
     if checkpoint_meta is not None:
         _clear_judge_checkpoint(supervisor)
@@ -503,6 +520,7 @@ def chat_with_retry(
     messages: list[dict],
     record_content: str,
     should_record_user: bool,
+    want_verdict: bool = False,
 ) -> SupervisorVerdict:
     max_retries = 5
     empty_choices_retries = 0
@@ -722,6 +740,16 @@ def chat_with_retry(
         else:
             supervisor._history = supervisor._history[:2] + supervisor._history[4:]
 
+    if not want_verdict:
+        # No output contract was requested (plan rounds, final report,
+        # suggestions, unblock planning): the reply is plain text - no
+        # structured-block parsing and no repair ask.
+        return SupervisorVerdict(
+            raw=reply,
+            all_targets_met=False,
+            feedback=reply,
+        )
+
     structured_done, criteria, next_action, evidence_requests, structured = (
         parse_verdict_structure_ex(reply)
     )
@@ -737,7 +765,10 @@ def chat_with_retry(
         # "not done" and the caller sees unstructured=True.
         repaired = _request_structured_verdict(supervisor, working_messages, reply)
         if repaired is not None:
-            reply = repaired
+            # Append, never replace: the prose is the actionable feedback the
+            # agent acts on, and the repair call is told to re-emit ONLY the
+            # block — replacing would discard the feedback wholesale.
+            reply = f"{reply}\n\n{repaired}"
             structured_done, criteria, next_action, evidence_requests, structured = (
                 parse_verdict_structure_ex(reply)
             )
