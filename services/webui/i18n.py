@@ -460,6 +460,7 @@ _ZH: dict[str, str] = {
     # ── Progress widgets ────────────────────────────────────────────────
     "running": "运行中",
     " · heartbeat {age}s ago": " · 心跳 {age} 秒前",
+    " · no activity for {min} min": " · 已 {min} 分钟无活动",
     " · {n} step(s)": " · {n} 步",
     "ended · {state}": "已结束 · {state}",
     "{current} / {maximum} tokens": "{current} / {maximum} tokens",

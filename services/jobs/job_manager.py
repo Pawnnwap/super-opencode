@@ -40,6 +40,12 @@ logger = logging.getLogger(__name__)
 _CODEX_PROBE_TTL_SECONDS = 30.0
 _codex_probe: dict[str, Any] = {"at": 0.0, "path": "", "error": ""}
 
+# Throttle of the RUNNING heartbeat written while the loop's event stream
+# flows. It stays event-driven on purpose: a heartbeat that advances proves
+# the supervisor observed engine output, so a frozen one means "no engine
+# output at all", not merely "nothing worth logging".
+_HEARTBEAT_INTERVAL_SECONDS = 5.0
+
 # Per-store (mtime, size) parse cache for the enqueue collision scan, keyed
 # weakly so test doubles recreated per test never see a previous store's rows.
 _scan_cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
@@ -644,7 +650,7 @@ class JobManager:
                 if job_id in self._active_jobs:
                     self._active_jobs[job_id]["loop"] = loop
 
-            heartbeat_interval = 5.0
+            heartbeat_interval = _HEARTBEAT_INTERVAL_SECONDS
             last_heartbeat = time.time()
             # Headline mode condenses large blocks to one key line each (full
             # bodies go to the .full sidecar); "full" restores verbatim logs.
@@ -666,31 +672,13 @@ class JobManager:
                     stream.close()
                     return
 
-                # Handle non-dict events (e.g., strings) by converting to event dict
-                if not isinstance(event, dict):
-                    if isinstance(event, str):
-                        event = {"level": "info", "msg": event}
-                    else:
-                        event = {"level": "info", "msg": sanitize_event_message(event)}
-
-                # Rewrite to headline form BEFORE sanitizing: the recorder
-                # builds the final msg (digest/headline), so sanitizing the
-                # raw body first would be wasted work on soon-dropped text.
-                recorded = recorder.record(event)
-                if recorded is None:
-                    continue
-                event = recorded
-                # Sanitize msg field before logging
-                if "msg" in event:
-                    event["msg"] = sanitize_event_message(event["msg"])
-                self.store.append_log(job_id, event)
-
-                # Capture report if it's emitted as an event
-                if event.get("level") == "report":
-                    report_content = event.get("msg", "")
                 # Periodic heartbeat. The heartbeat lands in the state file
                 # only — a heartbeat *event* per 5 s was 3k+ noise lines per
-                # run and nothing in the UI consumed them.
+                # run and nothing in the UI consumed them. It runs BEFORE the
+                # recorder on purpose: the recorder drops heartbeat-level
+                # events, and an event it drops must still prove the worker
+                # saw activity (the engine stream's own liveness events
+                # arrive at exactly that level).
                 now = time.time()
                 if now - last_heartbeat >= heartbeat_interval:
                     if stop_requested():
@@ -714,6 +702,33 @@ class JobManager:
 
                     self.store.update_job_state(job_id, _heartbeat)
                     last_heartbeat = now
+
+                # Handle non-dict events (e.g., strings) by converting to event dict
+                if not isinstance(event, dict):
+                    if isinstance(event, str):
+                        event = {"level": "info", "msg": event}
+                    else:
+                        event = {"level": "info", "msg": sanitize_event_message(event)}
+
+                # Rewrite to headline form BEFORE sanitizing: the recorder
+                # builds the final msg (digest/headline), so sanitizing the
+                # raw body first would be wasted work on soon-dropped text.
+                recorded = recorder.record(event)
+                if recorded is None:
+                    continue
+                event = recorded
+                # Sanitize msg field before logging
+                if "msg" in event:
+                    event["msg"] = sanitize_event_message(event["msg"])
+                # Liveness is state-only in EVERY recorder mode: the log panel
+                # hides the level, and "full" logs would otherwise collect the
+                # engine's activity events as noise.
+                if event.get("level") != "heartbeat":
+                    self.store.append_log(job_id, event)
+
+                # Capture report if it's emitted as an event
+                if event.get("level") == "report":
+                    report_content = event.get("msg", "")
 
             if stop_requested():
                 self._request_loop_stop(loop)

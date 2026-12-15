@@ -39,6 +39,12 @@ _STDOUT_DONE = object()  # sentinel: reader thread finished
 # Truncation breaks the JSON framing and the line surfaces as a raw event.
 _MAX_LINE_CHARS = 8 * 1024 * 1024
 
+# Engine output that yields nothing displayable (item.started, token deltas,
+# session bookkeeping) still proves the engine is working. Surface it as a
+# throttled heartbeat-level event so the job state advances; the job worker
+# keeps that level out of the log.
+_ACTIVITY_HEARTBEAT_SECONDS = 30.0
+
 
 @dataclass
 class StreamOutcome:
@@ -198,6 +204,8 @@ def consume_process_stream(
     abort_reason = ""
     cancelled = False
     succeeded = False  # any model text or tool activity happened
+    lines_seen = 0
+    last_activity_beat = time.monotonic()
     while True:
         # Operator STOP is checked on the same 0.5 s cadence as the queue
         # wait. This is the only exit that does not depend on EOF: a detached
@@ -216,6 +224,8 @@ def consume_process_stream(
             continue
         if item is _STDOUT_DONE:
             break
+        lines_seen += 1
+        yielded = False
         event = classify_line(item)
         if (
             abort_on is not None
@@ -242,6 +252,7 @@ def consume_process_stream(
             # count as activity for the provider-unreachable fast-abort guard,
             # and it is surfaced live without entering the judge's output.
             succeeded = True
+            yielded = True
             yield {"level": "agent_thought", "msg": event.text}
         if loop_detector is not None and event is not None and event.kind == "text" and event.text:
             loop_detector.record_text()
@@ -249,6 +260,7 @@ def consume_process_stream(
         if marker is not None:
             # Own "tool" level so the log UI can style it; msg stays ASCII
             # (it is also logged to cp1252 stderr on Windows).
+            yielded = True
             yield {"level": "tool", "msg": marker}
             if loop_detector is not None and event.count_for_loop:
                 signal = loop_detector.record_tool(marker)
@@ -267,6 +279,24 @@ def consume_process_stream(
                     loop_detector.record_text(
                         silent_budget=event.progress_kind != "shell_write"
                     )
+
+        if not yielded and (
+            time.monotonic() - last_activity_beat >= _ACTIVITY_HEARTBEAT_SECONDS
+        ):
+            # Engine output that yields nothing displayable (item.started,
+            # token deltas, session bookkeeping) is still proof of life: a
+            # long reasoning stretch must not read as a dead run. The job
+            # worker turns this into a state heartbeat and keeps it out of
+            # the log.
+            last_activity_beat = time.monotonic()
+            kind = event.kind if event is not None else "blank"
+            yield {
+                "level": "heartbeat",
+                "msg": (
+                    f"engine stream alive: {lines_seen} line(s) seen, "
+                    f"last kind {kind}"
+                ),
+            }
 
     if cancelled:
         _kill_process_tree(proc)

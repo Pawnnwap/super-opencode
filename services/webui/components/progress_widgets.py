@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import time
-
 from nicegui import ui
 
+from services.jobs import liveness
 from services.webui import i18n
 from services.webui.log_format import (
     latest_token_current,
@@ -40,6 +39,7 @@ class ProgressWidgets:
             )
             self.token_label = ui.label("").classes("sop-hint mono")
         self._tone = ""
+        self._status_tone = ""
         # Nothing measured yet: an empty rail across the panel says nothing,
         # so the row appears with the first token figure.
         self.token_row.set_visibility(False)
@@ -56,27 +56,44 @@ class ProgressWidgets:
                 self.breadcrumb_label.set_content(html)
                 self._breadcrumb_html = html
 
+        status_tone = ""
         if state == "RUNNING":
             # Liveness comes from the job state's heartbeat_at, not from
             # counting heartbeat EVENTS: the recorder drops those in the
             # default headline mode, so the old counter was permanently 0.
+            # The staleness rule itself lives in services.jobs.liveness so the
+            # how-now sweep and this line cannot drift apart.
+            info = liveness.describe({"heartbeat_at": heartbeat_at})
             beat = ""
-            if isinstance(heartbeat_at, (int, float)) and heartbeat_at > 0:
-                age = max(0, int(time.time() - heartbeat_at))
-                beat = i18n.tr(" · heartbeat {age}s ago", age=age)
+            if info["age"] != float("inf"):
+                beat = i18n.tr(" · heartbeat {age}s ago", age=int(info["age"]))
             step_count = sum(
                 1 for e in logs
                 if isinstance(e, dict) and e.get("level") in ("step", "phase_transition")
             )
-            self.status_label.set_text(
+            text = (
                 i18n.t("running")
                 + beat
-                + i18n.tr(" · {n} step(s)", n=step_count),
+                + i18n.tr(" · {n} step(s)", n=step_count)
             )
+            if info["stale"]:
+                # Visible alarm only: nothing is ever killed on this signal.
+                text += i18n.tr(
+                    " · no activity for {min} min",
+                    min=int(info["age"] // 60),
+                )
+                status_tone = "warn"
+            self.status_label.set_text(text)
         else:
             self.status_label.set_text(
                 i18n.tr("ended · {state}", state=(state or "unknown").lower()),
             )
+        if status_tone != self._status_tone:
+            if self._status_tone:
+                self.status_label.classes(remove=f"sop-tone-{self._status_tone}")
+            if status_tone:
+                self.status_label.classes(add=f"sop-tone-{status_tone}")
+            self._status_tone = status_tone
 
         current = latest_token_current(logs)
         fraction = None

@@ -24,6 +24,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from services.jobs import liveness
 from services.jobs.job_states import ACTIVE_JOB_STATES
 from supervisor.protocols.protocol import resolve_protocol_path
 
@@ -140,9 +141,10 @@ def collect_live_sessions(store, now: float | None = None) -> list[dict]:
             "session_id": session_id,
             "transcript": _resolve_transcript(engine, session_id, workspace),
             "job_log": str(job_log),
-            "heartbeat_age_min": round(
-                max(0.0, now - float(state.get("heartbeat_at") or 0)) / 60.0, 1,
-            ),
+            "heartbeat_age_min": round(liveness.heartbeat_age(state, now) / 60.0, 1),
+            # One staleness rule for every surface (see services.jobs.liveness);
+            # the sweep's own 15-minute WATCH row is the same threshold.
+            "stalled": liveness.is_stale(state, now),
         })
     sessions.sort(key=lambda s: (s["batch_id"], s["job_id"]))
     return sessions
@@ -159,7 +161,8 @@ def format_record_block(sessions: list[dict]) -> str:
         lines.append(
             f"- session id: {s['session_id'] or '(not recorded)'} — run: {label}\n"
             f"  ({s['type']}, {s['state']}, engine {s['engine']}"
-            f"{batch}, heartbeat {s['heartbeat_age_min']} min ago)\n"
+            f"{batch}, heartbeat {s['heartbeat_age_min']} min ago"
+            f"{', STALLED' if s.get('stalled') else ''})\n"
             f"  workspace: {s['workspace']}\n"
             f"  session transcript: {s['transcript']}\n"
             f"  job event log: {s['job_log']}"
