@@ -9,17 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from model_ids import MODEL_KEYS, configured_model_ids
 from services.config.settings import DEFAULTS
 from supervisor.utils.config import SupervisorConfig
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_KEYS = (
-    "supervisor_model",
-    "supervisor_model_backup",
-    "opencode_model",
-    "opencode_model_backup",
-)
-CONCRETE_IDS = ("swift-1.5", "darwin-180b", "deepseek-v4.1-flash")
+# Whatever this machine's settings configure (checks/model_ids.py) - a local
+# model swap must never need an edit here.
+CONCRETE_IDS = configured_model_ids()
 
 
 def test_settings_defaults_leave_models_unset():

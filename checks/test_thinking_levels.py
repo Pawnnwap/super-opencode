@@ -9,14 +9,23 @@ from __future__ import annotations
 
 from services.config import thinking_levels as tl
 from services.webui.pages import wizard
+from model_ids import configured_model_ids
+from services.config import thinking_levels as tl
+from services.webui.pages import wizard
 from services.webui.state import app_state
+
+# Sample ids come from this machine's settings (checks/model_ids.py), so a
+# local model swap never edits this file; the fallback keeps the suite
+# hermetic on machines without configured models.
+MODEL_ID = configured_model_ids()[0]
+MODEL_SLUG = MODEL_ID.lower()
 
 # -- pure parsers ----------------------------------------------------------- #
 
 
 def test_levels_from_entry_reads_codex_shaped_levels():
     entry = {
-        "id": "darwin-180b",
+        "id": MODEL_ID,
         "supported_reasoning_levels": [
             {"effort": "xhigh", "description": "deep"},
             {"effort": "low", "description": "fast"},
@@ -48,7 +57,7 @@ def test_parse_codex_catalog_includes_the_default_level():
     doc = {
         "models": [
             {
-                "slug": "darwin-180b",
+                "slug": MODEL_SLUG,
                 "default_reasoning_level": "medium",
                 "supported_reasoning_levels": [{"effort": "low"}, {"effort": "xhigh"}],
             },
@@ -56,7 +65,7 @@ def test_parse_codex_catalog_includes_the_default_level():
         ],
     }
     catalog = tl.parse_codex_catalog(doc)
-    assert catalog == {"darwin-180b": ("low", "medium", "xhigh")}
+    assert catalog == {MODEL_SLUG: ("low", "medium", "xhigh")}
 
 
 def test_parse_pi_table_reads_the_thinking_column():
@@ -77,14 +86,14 @@ def test_codex_lookup_matches_a_provider_prefixed_listing(monkeypatch):
     monkeypatch.setattr(
         tl,
         "_codex_catalog",
-        lambda exe: {"darwin-180b": ("low", "medium", "xhigh")},
+        lambda exe: {MODEL_SLUG: ("low", "medium", "xhigh")},
     )
-    assert tl.codex_thinking_levels("codex", "darwin-180b") == (
+    assert tl.codex_thinking_levels("codex", MODEL_SLUG) == (
         "low",
         "medium",
         "xhigh",
     )
-    assert tl.codex_thinking_levels("codex", "vendor/darwin-180b") == (
+    assert tl.codex_thinking_levels("codex", f"vendor/{MODEL_SLUG}") == (
         "low",
         "medium",
         "xhigh",
@@ -104,9 +113,9 @@ def test_codex_agent_levels_follow_the_catalog_and_fall_back(monkeypatch):
     monkeypatch.setattr(
         tl,
         "codex_thinking_levels",
-        lambda _exe, model: ("low", "medium", "xhigh") if model == "darwin" else None,
+        lambda _exe, model: ("low", "medium", "xhigh") if model == MODEL_ID else None,
     )
-    assert wizard._agent_variant_choices("codex", "darwin") == [
+    assert wizard._agent_variant_choices("codex", MODEL_ID) == [
         "low",
         "medium",
         "xhigh",
@@ -143,14 +152,14 @@ def test_supervisor_levels_use_endpoint_metadata_for_the_selected_model(monkeypa
     monkeypatch.setattr(
         app_state,
         "supervisor_model_thinking",
-        {"darwin-180b": ["low", "medium", "xhigh"]},
+        {MODEL_ID: ["low", "medium", "xhigh"]},
     )
     monkeypatch.setattr(
         tl,
         "codex_thinking_levels",
         lambda _exe, model: None if model == "unknown" else ("low", "medium", "xhigh"),
     )
-    assert wizard._supervisor_thinking_choices("darwin-180b") == [
+    assert wizard._supervisor_thinking_choices(MODEL_ID) == [
         "low",
         "medium",
         "xhigh",
