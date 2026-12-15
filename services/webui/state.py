@@ -29,6 +29,9 @@ class AppState:
         # edit (see schedule_save).
         self._save_lock = threading.Lock()
         self._save_timer: threading.Timer | None = None
+        # Set by every real edit; the gate below. A process that never
+        # edited must never write the settings file (see save()).
+        self._dirty = False
         self.values: dict = dict(DEFAULTS)
         self.values.update(
             {k: v for k, v in load_settings().items() if k in self.values},
@@ -64,6 +67,7 @@ class AppState:
     def __setitem__(self, key: str, value) -> None:
         with self._lock:
             self.values[key] = value
+            self._dirty = True
 
     def get(self, key: str, default=None):
         return self.values.get(key, default)
@@ -73,6 +77,12 @@ class AppState:
         return self.values
 
     def save(self) -> None:
+        # Never write what this process never edited. The unconditional
+        # shutdown flush used to overwrite the settings file with whatever
+        # was loaded at startup, resetting edits made meanwhile (including
+        # external-editor edits) on every service restart.
+        if not self._dirty:
+            return
         with self._lock:
             save_settings(self.values)
 

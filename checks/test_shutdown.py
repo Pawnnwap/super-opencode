@@ -34,6 +34,29 @@ def test_app_shutdown_flushes_pending_settings():
     assert "app_state.flush()" in source
 
 
+def test_unedited_state_never_overwrites_the_settings_file(tmp_path, monkeypatch):
+    """The restart reset: a process that loaded settings and never edited
+    them must not write the file back on shutdown - that overwrote newer
+    on-disk values with stale memory on every service restart."""
+    import json
+
+    from services.config import settings as settings_mod
+    from services.webui.state import AppState
+
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"max_tokens": 900000}), encoding="utf-8")
+    monkeypatch.setattr(settings_mod, "_SETTINGS_FILE", target)
+
+    state = AppState()
+    state.save()
+    state.flush()
+    assert json.loads(target.read_text(encoding="utf-8"))["max_tokens"] == 900000
+
+    state["max_tokens"] = 100
+    state.save()
+    assert json.loads(target.read_text(encoding="utf-8"))["max_tokens"] == 100
+
+
 def test_worker_loop_does_not_claim_after_shutdown_starts():
     source = (
         Path(__file__).resolve().parents[1] / "services" / "jobs" / "worker_service.py"

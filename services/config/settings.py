@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -126,13 +127,22 @@ DEFAULTS: dict = {
 
 def load_settings() -> dict:
     """Load persisted settings from disk. Returns {} if file missing or corrupt."""
+    if not _SETTINGS_FILE.exists():
+        return {}
     try:
-        if _SETTINGS_FILE.exists():
-            return decrypt_secrets(
-                json.loads(_SETTINGS_FILE.read_text(encoding="utf-8-sig"))
-            )
-    except Exception:  # noqa: BLE001, S110 - corrupt settings fall back to defaults
-        pass
+        return decrypt_secrets(
+            json.loads(_SETTINGS_FILE.read_text(encoding="utf-8-sig"))
+        )
+    except Exception as exc:  # noqa: BLE001, S110 - corrupt settings fall back to defaults
+        # Loud, not silent: a quiet fallback plus any later flush is exactly
+        # a settings reset, and this runs before logging is configured, so
+        # print to stderr like the app.py forensics lines.
+        print(
+            f"[settings] {_SETTINGS_FILE} unreadable "
+            f"({type(exc).__name__}: {exc}) - falling back to defaults",
+            file=sys.stderr,
+            flush=True,
+        )
     return {}
 
 
