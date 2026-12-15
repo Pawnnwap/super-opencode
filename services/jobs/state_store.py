@@ -91,7 +91,17 @@ class JobStateStore:
             }
             with open(tmp_path, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle)
-            os.replace(tmp_path, summary_path)
+            # A reader or the indexer holding the sidecar open makes
+            # os.replace fail with WinError 5, and a missing sidecar costs
+            # every snapshot walk a full-record parse. Retry before giving up.
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_path, summary_path)
+                    break
+                except OSError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
         finally:
             try:
                 tmp_path.unlink(missing_ok=True)
