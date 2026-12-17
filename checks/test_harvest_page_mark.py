@@ -109,3 +109,240 @@ def test_the_mark_names_the_folder_it_went_to(isolated_page):
             assert str(batch) in marks[0]
 
     asyncio.run(scenario())
+
+
+def test_selection_list_pages_its_rows(monkeypatch, tmp_path):
+    """Hundreds of matching runs must not build a row widget tree in one go."""
+    from services.config import settings
+    from services.jobs.store_client import StoreJobClient
+    from services.webui import jobs
+
+    manager = StoreJobClient(str(tmp_path / "paging_jobs"))
+    now = time.time()
+    total = harvest._LIST_PAGE + 5
+    for index in range(total):
+        manager.store.save_job_state(
+            f"run_{index:03d}",
+            {
+                "type": "run",
+                "state": "SUCCESS",
+                "config": {"workspace": str(tmp_path)},
+                "updated_at": now - index,
+            },
+        )
+    monkeypatch.setattr(jobs, "_manager", manager)
+    monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(ui_state, "_EXPANSIONS", {})
+    i18n.set_lang("en")
+
+    async def scenario() -> None:
+        async with user_simulation(_page) as user:
+            await user.open("/")
+            await user.should_see("Select finished runs")
+            rows = lambda: _with_class(user, "sop-listrow", ui.row)
+            assert len(rows()) == harvest._LIST_PAGE
+            await user.should_see("Show 5 more")
+            user.find("Show 5 more").click()
+            assert len(rows()) == total
+            await user.should_not_see("Show 5 more")
+
+    asyncio.run(scenario())
+    i18n.set_lang("en")
+
+
+# ── Selection list paging ────────────────────────────────────────────────────
+#
+# The list is paged at ``_LIST_PAGE`` rows: one build used to construct a row
+# widget tree per finished run in the store, which blocked the event loop and
+# tripped NiceGUI's 3 s response_timeout. These tests pin the paging contract
+# on top of the row-count test above: append (never rebuild), select/count
+# over ALL matches, and a paging control that exists only beyond one page.
+
+
+def _seed_runs(manager, count: int, tmp_path) -> None:
+    """*count* finished runs, newest first, all inside the default filter."""
+    now = time.time()
+    for index in range(count):
+        manager.store.save_job_state(
+            f"run_{index:03d}",
+            {
+                "type": "run",
+                "state": "SUCCESS",
+                "config": {"workspace": str(tmp_path)},
+                "updated_at": now - index,
+            },
+        )
+
+
+@pytest.fixture()
+def paged_env(monkeypatch, tmp_path):
+    """An empty store the test seeds itself; English UI, no panel memory."""
+    from services.config import settings
+    from services.jobs.store_client import StoreJobClient
+    from services.webui import jobs
+
+    manager = StoreJobClient(str(tmp_path / "paging_jobs"))
+    monkeypatch.setattr(jobs, "_manager", manager)
+    monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(ui_state, "_EXPANSIONS", {})
+    i18n.set_lang("en")
+    yield manager, tmp_path
+    i18n.set_lang("en")
+
+
+def _rows(user) -> list:
+    return _with_class(user, "sop-listrow", ui.row)
+
+
+def test_show_more_appends_rows_and_keeps_the_first_page(paged_env):
+    """Paging must append: rebuilding would throw the scroll position away.
+
+    ``user.find`` yields a SET, so rows are compared by id + object identity:
+    a rebuild would replace every original row with fresh elements.
+    """
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 5
+    _seed_runs(manager, total, tmp_path)
+
+    async def scenario() -> None:
+        async with user_simulation(_page) as user:
+            await user.open("/")
+            await user.should_see("Select finished runs")
+            before = {row.id: row for row in _rows(user)}
+            assert len(before) == harvest._LIST_PAGE
+            user.find("Show 5 more").click()
+            after = {row.id: row for row in _rows(user)}
+            assert len(after) == total
+            assert before.keys() < after.keys(), "the first page must survive"
+            assert all(after[job_id] is row for job_id, row in before.items())
+
+    asyncio.run(scenario())
+
+
+def test_select_matching_covers_runs_beyond_the_first_page(paged_env):
+    """The button selects and counts every match, not only the rendered rows."""
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 5
+    _seed_runs(manager, total, tmp_path)
+
+    async def scenario() -> None:
+        async with user_simulation(_page) as user:
+            await user.open("/")
+            await user.should_see("Select finished runs")
+            user.find("Select matching").click()
+            await user.should_see(f"Harvest selected ({total})")
+            await user.should_see(
+                f"{total} matching · {total} selected · {total} finished run(s)"
+            )
+
+    asyncio.run(scenario())
+
+
+def test_paging_control_only_beyond_one_page(paged_env):
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 1
+    _seed_runs(manager, total, tmp_path)
+
+    async def scenario() -> None:
+        async with user_simulation(_page) as user:
+            await user.open("/")
+            await user.should_see("Show 1 more")
+            await user.should_see(
+                f"Showing {harvest._LIST_PAGE} of {total} matching run(s)"
+            )
+
+    asyncio.run(scenario())
+
+
+def test_exactly_one_page_has_no_paging_control(paged_env):
+    manager, tmp_path = paged_env
+    _seed_runs(manager, harvest._LIST_PAGE, tmp_path)
+
+    async def scenario() -> None:
+        async with user_simulation(_page) as user:
+            await user.open("/")
+            await user.should_see(
+                f"{harvest._LIST_PAGE} matching · 0 selected · "
+                f"{harvest._LIST_PAGE} finished run(s)"
+            )
+            # The "Showing x of y" footer stays empty: one page is everything.
+            await user.should_not_see("matching run(s)")
+            assert len(_rows(user)) == harvest._LIST_PAGE
+
+    asyncio.run(scenario())
+
+
+def _panel_root(panels: list):
+    """A page that builds the HarvesterPanel and hands it back to the test."""
+    async def root() -> None:
+        layout.apply_theme()
+        manager = get_job_manager()
+        runs, problems = harvest._load_runs_and_problems(manager)
+        panels.append(harvest.HarvesterPanel(manager, runs, problems))
+
+    return root
+
+
+def test_query_change_repages_and_selects_every_match(paged_env):
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 5
+    _seed_runs(manager, total, tmp_path)
+    panels: list = []
+
+    async def scenario() -> None:
+        async with user_simulation(_panel_root(panels)) as user:
+            await user.open("/")
+            (panel,) = panels
+            assert len(panel._rows) == harvest._LIST_PAGE
+            with user.client:
+                panel._show_more()
+            assert len(panel._rows) == total
+            with user.client:
+                panel.match_input.value = "run_0"
+                panel._on_query(None)
+            # Every match is selected and counted, but only one page is built.
+            assert panel.selected == {run["id"] for run in panel.runs}
+            assert len(panel._rows) == harvest._LIST_PAGE
+            assert panel.launch_button.text == f"Harvest selected ({total})"
+
+    asyncio.run(scenario())
+
+
+def test_filter_change_resets_paging(paged_env):
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 10
+    _seed_runs(manager, total, tmp_path)
+    panels: list = []
+
+    async def scenario() -> None:
+        async with user_simulation(_panel_root(panels)) as user:
+            await user.open("/")
+            (panel,) = panels
+            with user.client:
+                panel._show_more()
+            assert len(panel._rows) == total
+            with user.client:
+                panel.state_filter.value = "terminal"
+                panel._on_filter(None)
+            assert panel._render_limit == harvest._LIST_PAGE
+            assert len(panel._rows) == harvest._LIST_PAGE
+
+    asyncio.run(scenario())
+
+
+def test_show_more_is_a_noop_once_everything_is_rendered(paged_env):
+    manager, tmp_path = paged_env
+    total = harvest._LIST_PAGE + 5
+    _seed_runs(manager, total, tmp_path)
+    panels: list = []
+
+    async def scenario() -> None:
+        async with user_simulation(_panel_root(panels)) as user:
+            await user.open("/")
+            (panel,) = panels
+            with user.client:
+                panel._show_more()
+                panel._show_more()  # nothing left: must not rebuild or crash
+            assert len(panel._rows) == total
+
+    asyncio.run(scenario())

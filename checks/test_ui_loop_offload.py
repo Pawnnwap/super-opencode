@@ -154,6 +154,75 @@ def test_shell_reads_the_store_through_one_shared_snapshot():
     assert ".list_jobs()" not in switcher
 
 
+def test_page_hands_off_to_connected_before_slow_setup(monkeypatch):
+    """The HTTP response must leave before slow page setup starts.
+
+    NiceGUI aborts a page builder that has not yielded within 3 s (the
+    /harvest "page took longer than the response_timeout" error). app.py must
+    await client.connected() right after installing the theme, so the document
+    ships at once and the shell/page stream over the websocket.
+    """
+    import importlib
+    import sys
+
+    import nicegui.core as core
+    from nicegui import ui
+    from nicegui.testing.user_simulation import user_simulation
+
+    from services.webui import i18n, layout
+    from services.webui.pages import harvest
+
+    captured = {}
+    real_run = ui.run
+    saved_lang = i18n.current()
+    monkeypatch.setattr(ui, "run", lambda *_a, **kw: captured.update(kw))
+    sys.modules.pop("app", None)
+    try:
+        app_mod = importlib.import_module("app")
+        assert captured, "app.py did not call ui.run"
+        # Importing app.py arms startup hooks (death capture, watchdog) that
+        # have no business running inside a simulation.
+        core.app._startup_handlers.clear()
+        monkeypatch.setattr(ui, "run", real_run)
+        monkeypatch.setattr(app_mod, "get_job_manager", lambda: object())
+        monkeypatch.setattr(layout, "render_startup_banner", lambda: None)
+
+        async def slow_shell(_active, _manager):
+            await asyncio.sleep(1.7)
+            ui.label("shell-done")
+
+        async def slow_render(job_id=""):
+            await asyncio.sleep(1.7)
+            ui.label("harvest-body")
+
+        monkeypatch.setattr(layout, "render_shell", slow_shell)
+        monkeypatch.setattr(harvest, "render", slow_render)
+
+        async def root():
+            ui.page("/harvest")(app_mod.harvest_page)
+            ui.label("root")
+
+        async def scenario():
+            async with user_simulation(root) as user:
+                await user.open("/")
+                started = time.perf_counter()
+                client = await user.open("/harvest")
+                elapsed = time.perf_counter() - started
+                assert elapsed < 1.0, (
+                    f"response waited {elapsed:.2f}s for slow page setup"
+                )
+                assert "--sop-accent-fill" in client.head_html, (
+                    "theme CSS must be in the initial document"
+                )
+                await user.should_see("harvest-body", retries=80)
+                await user.should_see("shell-done")
+
+        asyncio.run(scenario())
+    finally:
+        sys.modules.pop("app", None)
+        i18n.set_lang(saved_lang)
+
+
 def _count_active(layout, manager) -> int:
     """A second consumer shape over the snapshot, like render_shell's counts."""
     return sum(

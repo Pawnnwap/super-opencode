@@ -301,7 +301,19 @@ def _page(active: str, render):
     """
 
     async def handler(job_id: str = "") -> None:
+        # The HTTP response must leave before any store walk or element
+        # construction starts. NiceGUI aborts a page build that has not
+        # yielded for 3 s with a terminal error page ("The page took longer
+        # than the response_timeout..."); /harvest hit it once the
+        # store held hundreds of runs, because the response waited for the
+        # snapshot, the harvest-folder scan and the row widgets. Applying the
+        # theme first keeps the CSS/head HTML in the initial document; then
+        # `connected()` lets the shell and page stream over the websocket.
         layout.apply_theme()
+        client = ui.context.client
+        await client.connected()
+        if client.is_deleted:
+            return
         job_manager = get_job_manager()
         await layout.render_shell(active, job_manager)
         layout.render_startup_banner()

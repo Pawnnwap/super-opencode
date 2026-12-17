@@ -39,6 +39,14 @@ _FILTERS = {
     "ABANDONED": "ABANDONED",
 }
 
+# Rows rendered per page of the selection list. A live store holds hundreds
+# of finished runs; building a widget tree for every matching run in one go
+# blocked the event loop for seconds (2026-12-17: a 4.6 s watchdog scheduling
+# delay, 2700+ elements for the default filter). History pages its cards for
+# the same reason; "Show more" appends the next page.
+_LIST_PAGE = 50
+
+
 def _filter_states(key: str) -> frozenset[str]:
     if key == "completed":
         return COMPLETED_STATES
@@ -153,6 +161,7 @@ class HarvesterPanel:
         self.runs = runs
         self.problems = list(problems)
         self.selected: set[str] = set()
+        self._render_limit = _LIST_PAGE
         self._build()
 
     # -------------------------------------------------------------- build --
@@ -174,7 +183,7 @@ class HarvesterPanel:
                     value="completed", label=i18n.t("State"),
                     on_change=self._on_filter,
                 ).classes("w-64")
-                theme.outline_button("Select shown", on_click=self._select_shown)
+                theme.outline_button("Select matching", on_click=self._select_shown)
                 ui.button(
                     i18n.t("Clear"), on_click=self._clear,
                 ).props("dense flat")
@@ -208,6 +217,15 @@ class HarvesterPanel:
                 )
                 with self.scroll:
                     self.list_col = ui.column().classes("sop-list")
+                # Outside the scroll area: the paging controls stay reachable
+                # while the rows above them grow.
+                with ui.row().classes(
+                    "w-full items-center gap-3",
+                ) as self.more_row:
+                    self.more_label = ui.label("").classes("sop-hint")
+                    self.more_button = theme.outline_button(
+                        "", on_click=self._show_more,
+                    )
             else:
                 ui.label(
                     i18n.t(
@@ -284,11 +302,13 @@ class HarvesterPanel:
         query = str(self.match_input.value or "").strip()
         if query:
             self.selected = {run["id"] for run in self._visible()}
+        self._render_limit = _LIST_PAGE
         self._rebuild()
 
     def _on_filter(self, _event) -> None:
         if str(self.match_input.value or "").strip():
             self.selected = {run["id"] for run in self._visible()}
+        self._render_limit = _LIST_PAGE
         self._rebuild()
 
     def _select_shown(self) -> None:
@@ -314,12 +334,13 @@ class HarvesterPanel:
 
     # ------------------------------------------------------------- render --
 
-    def _update_counts(self) -> None:
-        shown = self._visible()
+    def _update_counts(self, visible: list[dict] | None = None) -> None:
+        matched = self._visible() if visible is None else visible
         self.count_label.set_text(
             i18n.tr(
-                "{shown} shown · {selected} selected · {total} finished run(s)",
-                shown=len(shown), selected=len(self.selected), total=len(self.runs),
+                "{matched} matching · {selected} selected · {total} finished run(s)",
+                matched=len(matched), selected=len(self.selected),
+                total=len(self.runs),
             ),
         )
         self.launch_button.set_text(
@@ -336,50 +357,86 @@ class HarvesterPanel:
             return
         self._scroll_pos = float(event.vertical_position or 0)
 
+    def _render_row(self, run: dict) -> None:
+        """One selection row; created inside ``self.list_col``."""
+        job_id = run["id"]
+        state = str(run["state"].get("state") or "UNKNOWN")
+        selected = job_id in self.selected
+        row = ui.row().classes(
+            "sop-listrow flex-nowrap"
+            + (" sop-listrow--on" if selected else ""),
+        )
+        self._rows[job_id] = row
+        with row:
+            ui.checkbox(
+                value=selected,
+                on_change=lambda e, jid=job_id: self._toggle(jid, e),
+            ).props("dense").classes("shrink-0")
+            ui.label(job_id).classes("mono text-xs shrink-0 sop-jobcard__id").style(
+                "width:150px",
+            )
+            # Fixed slot even when empty, exactly where the run board puts it
+            # (left of the state pill): the pills start on the same x on every
+            # row, marked or not.
+            with ui.element("div").classes("sop-listrow__mark shrink-0"):
+                harvest_dir = str(run.get("harvest_dir") or "")
+                if harvest_dir:
+                    # Same quiet glyph the run board's cards carry; the
+                    # tooltip names the folder it was collected into.
+                    harvested_mark(harvest_dir, cls="sop-listrow__harvest")
+            ui.html(format_status_pill(state)).classes("shrink-0")
+            ui.label(_run_meta(run)).classes(
+                "sop-listrow__meta truncate grow",
+            )
+
+    def _update_more(self, visible: list[dict], rendered: int) -> None:
+        remaining = len(visible) - rendered
+        self.more_row.set_visibility(remaining > 0)
+        if remaining <= 0:
+            return
+        self.more_label.set_text(
+            i18n.tr(
+                "Showing {shown} of {total} matching run(s)",
+                shown=rendered, total=len(visible),
+            ),
+        )
+        self.more_button.set_text(
+            i18n.tr("Show {n} more", n=min(_LIST_PAGE, remaining)),
+        )
+
     def _rebuild(self) -> None:
-        self._update_counts()
+        visible = self._visible()
+        self._update_counts(visible)
         if self.list_col is None:
             return
+        shown = visible[: self._render_limit]
         saved_position = self._scroll_pos
         self._scroll_guard_until = time.monotonic() + 1.0
         self.list_col.clear()
         self._rows = {}
         with self.list_col:
-            for run in self._visible():
-                job_id = run["id"]
-                state = str(run["state"].get("state") or "UNKNOWN")
-                selected = job_id in self.selected
-                row = ui.row().classes(
-                    "sop-listrow flex-nowrap"
-                    + (" sop-listrow--on" if selected else ""),
-                )
-                self._rows[job_id] = row
-                with row:
-                    ui.checkbox(
-                        value=selected,
-                        on_change=lambda e, jid=job_id: self._toggle(jid, e),
-                    ).props("dense").classes("shrink-0")
-                    ui.label(job_id).classes("mono text-xs shrink-0 sop-jobcard__id").style(
-                        "width:150px",
-                    )
-                    # Fixed slot even when empty, exactly where the run board
-                    # puts it (left of the state pill): the pills start on the
-                    # same x on every row, marked or not.
-                    with ui.element("div").classes("sop-listrow__mark shrink-0"):
-                        harvest_dir = str(run.get("harvest_dir") or "")
-                        if harvest_dir:
-                            # Same quiet glyph the run board's cards carry; the
-                            # tooltip names the folder it was collected into.
-                            harvested_mark(harvest_dir, cls="sop-listrow__harvest")
-                    ui.html(format_status_pill(state)).classes("shrink-0")
-                    ui.label(_run_meta(run)).classes(
-                        "sop-listrow__meta truncate grow",
-                    )
-            if not self._visible():
+            for run in shown:
+                self._render_row(run)
+            if not visible:
                 ui.label(i18n.t("No matching runs.")).classes("sop-hint")
+        self._update_more(visible, len(shown))
         # Restore AFTER the new rows exist, so the offset is meaningful.
         if self.scroll is not None and saved_position:
             self.scroll.scroll_to(pixels=saved_position)
+
+    def _show_more(self) -> None:
+        """Append the next page of rows without rebuilding the rendered ones."""
+        visible = self._visible()
+        start = len(self._rows)
+        if start >= len(visible):
+            self._update_more(visible, start)
+            return
+        self._render_limit += _LIST_PAGE
+        end = min(self._render_limit, len(visible))
+        with self.list_col:
+            for run in visible[start:end]:
+                self._render_row(run)
+        self._update_more(visible, end)
 
     # ------------------------------------------------------------- launch --
 
