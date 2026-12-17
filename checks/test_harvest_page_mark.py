@@ -25,6 +25,7 @@ from nicegui.testing.user_simulation import user_simulation
 from services.webui import i18n, layout, ui_state
 from services.webui.jobs import get_job_manager
 from services.webui.pages import harvest
+from services.webui.state import app_state
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +61,8 @@ def isolated_page(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "_manager", manager)
     monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(ui_state, "_EXPANSIONS", {})
+    # Skip the page's model-list autofetch (a subprocess probe) in tests.
+    monkeypatch.setattr(app_state, "model_fetch_attempts", {"harvest::opencode::"})
     i18n.set_lang("en")
     yield batch
     i18n.set_lang("en")
@@ -133,6 +136,7 @@ def test_selection_list_pages_its_rows(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "_manager", manager)
     monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(ui_state, "_EXPANSIONS", {})
+    monkeypatch.setattr(app_state, "model_fetch_attempts", {"harvest::opencode::"})
     i18n.set_lang("en")
 
     async def scenario() -> None:
@@ -185,6 +189,7 @@ def paged_env(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "_manager", manager)
     monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(ui_state, "_EXPANSIONS", {})
+    monkeypatch.setattr(app_state, "model_fetch_attempts", {"harvest::opencode::"})
     i18n.set_lang("en")
     yield manager, tmp_path
     i18n.set_lang("en")

@@ -46,6 +46,10 @@ class AppState:
         # Engine the cached model list belongs to (models are re-fetched when
         # the droplist engine differs).
         self.model_list_engine: str = ""
+        # Harvester has its own engine/model controls, so its model candidates
+        # need a cache keyed independently from the wizard's agent list.
+        self.harvest_models: list[str] = []
+        self.harvest_model_list_engine: str = ""
         # Judge model list and the endpoint it was read from: the cache is
         # valid only for that base_url, so editing the endpoint invalidates
         # the droplist candidates instead of offering another host's ids.

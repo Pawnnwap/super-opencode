@@ -45,6 +45,8 @@ _PERSIST_KEYS = [
     "judge_max_concurrency",
     "harvest_prompt",
     "harvest_dir",
+    "harvest_engine",
+    "harvest_model",
     "enable_occam_razor",
     "access_policy_enabled",
     "access_whitelist",
@@ -96,10 +98,12 @@ DEFAULTS: dict = {
     # Concurrent judge HTTP calls across the whole farm. The farm is one
     # worker process, so a process-local gate is exact.
     "judge_max_concurrency": 4,
-    # Harvester: last operator prompt and output parent. Empty prompt means
-    # the built-in default; empty dir follows the configured workspace.
+    # Harvester: last operator prompt, output parent, and its own execution
+    # engine/model (independent of the Protocol Wizard settings).
     "harvest_prompt": "",
     "harvest_dir": "",
+    "harvest_engine": "opencode",
+    "harvest_model": "",
     "protected_files": [],
     # Hard path policy: cwd is read/write, whitelist entries are read-only,
     # everything else is denied for every backend.

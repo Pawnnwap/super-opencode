@@ -346,6 +346,12 @@ _ZH: dict[str, str] = {
     "No finished runs in the store yet — run something first.": "存储中还没有已结束的运行 — 请先运行任务。",
     "Harvest output": "收割输出",
     "Distilled by {engine} · {model}": "由 {engine} · {model} 提炼",
+    "Engine and model used by the harvester — independent of the "
+    "Protocol Wizard.": "收割器使用的引擎与模型 — 独立于协议向导。",
+    "Harvester engine": "收割器引擎",
+    "Harvester model": "收割器模型",
+    "Re-read the harvester engine's model list.": "重新读取收割器引擎的模型列表。",
+    "Fetched {n} {engine} models.": "已获取 {n} 个 {engine} 模型。",
     "Harvest location": "收割位置",
     "A fresh harvest_<timestamp>/ folder is created inside this location. "
     "Each run gets its own subfolder with report.md, run.json and "

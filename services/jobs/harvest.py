@@ -31,8 +31,8 @@ from supervisor.security.redaction import redact_data, redact_text
 HARVEST_JOB_TYPE = "harvest"
 
 # A finished run with a recorded outcome. FAILED/CANCELLED/ABANDONED runs are
-# harvestable too (partial results are often the point), but the UI defaults
-# to COMPLETED_STATES so a stray CANCELLED farm run must be chosen explicitly.
+# harvestable too (partial results are often the point); the page's state
+# filter defaults to "All finished", which covers them.
 COMPLETED_STATES = frozenset({"SUCCESS", "BLOCKED"})
 HARVESTABLE_STATES = TERMINAL_JOB_STATES
 

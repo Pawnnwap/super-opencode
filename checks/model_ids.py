@@ -14,6 +14,7 @@ MODEL_KEYS = (
     "supervisor_model_backup",
     "opencode_model",
     "opencode_model_backup",
+    "harvest_model",
 )
 FALLBACK_IDS = ("model-a", "model-b", "model-c")
 

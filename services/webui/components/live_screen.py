@@ -282,7 +282,12 @@ class LiveJobScreen:
         if self.job_type == "harvest":
             rows += [
                 ("Engine", engine),
-                ("Model", f"{app_state.get('opencode_model') or i18n.t('(not set)')}"),
+                (
+                    "Model",
+                    config.get("opencode_model")
+                    or app_state.get("harvest_model")
+                    or i18n.t("(not set)"),
+                ),
                 (
                     "Runs",
                     i18n.tr("{n} selected", n=len(config.get("harvest_job_ids") or [])),

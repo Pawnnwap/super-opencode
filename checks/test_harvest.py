@@ -7,6 +7,8 @@ The contract under test:
   the agent fails;
 - the root INDEX.md always exists; HARVEST.md appears when a summary exists;
 - a run that is no longer finished is skipped, not harvested;
+- harvest jobs carry the harvester page's own engine/model, never the
+  Protocol Wizard's engine/model or any judge/reasoning field;
 - JobManager dispatches the "harvest" job type to HarvestLoop.
 """
 
@@ -315,6 +317,59 @@ def test_parallel_launch_enqueues_one_harvester_per_group(tmp_path, monkeypatch)
         ("run_a",), ("run_b",),
     ]
     assert page._split_for_parallel(("run_a", "run_b"), 1) == [("run_a", "run_b")]
+
+
+def test_harvest_launch_uses_page_engine_model_not_wizard(tmp_path, monkeypatch):
+    """The harvester page configures its own engine/model, not the wizard's.
+
+    A harvest is a single agent pass per run — no supervisor/judge loop — so
+    the job config carries the page's engine and model, and every judge and
+    reasoning field is cleared instead of inherited from the Protocol Wizard.
+    """
+    from types import SimpleNamespace
+
+    from services.webui.pages import harvest as page
+    from services.webui.state import app_state
+
+    monkeypatch.setattr(page, "save_and_apply_settings", lambda: None)
+    monkeypatch.setattr(page, "sync_max_parallel_jobs", lambda: None)
+    enqueued: list = []
+
+    def enqueue_job(job_type, config):
+        enqueued.append(config)
+        return f"harvest_{len(enqueued):08x}"
+
+    for key, value in {
+        # Protocol Wizard values that must NOT leak into the harvest.
+        "engine": "codex",
+        "opencode_model": "wizard/agent-model",
+        "opencode_model_backup": "wizard/backup-model",
+        "supervisor_model": "wizard/judge-model",
+        "supervisor_model_backup": "wizard/judge-backup",
+        "supervisor_reasoning": "high",
+        "agent_reasoning": "high",
+        # The harvester page's own settings.
+        "harvest_engine": "pi",
+        "harvest_model": "prov/harvest-model",
+    }.items():
+        monkeypatch.setitem(app_state.values, key, value)
+
+    job_ids, batches, error = page.HarvesterPanel._enqueue_batch(
+        SimpleNamespace(manager=SimpleNamespace(enqueue_job=enqueue_job)),
+        [("run_a",)],
+        str(tmp_path),
+        "focus",
+    )
+
+    assert error is None
+    (config,) = enqueued
+    assert config.engine == "pi"
+    assert config.opencode_model == "prov/harvest-model"
+    assert config.opencode_model_backup is None
+    assert config.supervisor_model == ""
+    assert not config.supervisor_model_backup
+    assert config.supervisor_reasoning == ""
+    assert config.agent_reasoning == ""
 
 
 def test_report_prefers_state_then_workspace_file(tmp_path):

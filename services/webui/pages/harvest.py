@@ -46,6 +46,8 @@ _FILTERS = {
 # the same reason; "Show more" appends the next page.
 _LIST_PAGE = 50
 
+_HARVEST_ENGINES = ("opencode", "codex", "pi")
+
 
 def _filter_states(key: str) -> frozenset[str]:
     if key == "completed":
@@ -153,6 +155,50 @@ def _default_location() -> str:
     return str(Path(workspace) / "harvest") if workspace else ""
 
 
+def _harvest_engine() -> str:
+    engine = str(app_state.get("harvest_engine") or "opencode").strip().lower()
+    return engine if engine in _HARVEST_ENGINES else "opencode"
+
+
+def _harvest_model() -> str:
+    return str(app_state.get("harvest_model") or "").strip()
+
+
+def _harvest_model_candidates() -> list[str]:
+    engine = _harvest_engine()
+    if app_state.harvest_model_list_engine == engine:
+        return list(app_state.harvest_models)
+    if app_state.model_list_engine == engine:
+        return list(app_state.opencode_models)
+    return []
+
+
+def _model_options(candidates: list[str], current: str) -> list[str]:
+    ordered: dict[str, None] = {}
+    for raw in [*candidates, current]:
+        name = str(raw or "").strip()
+        if name:
+            ordered.setdefault(name, None)
+    return list(ordered)
+
+
+def _harvest_model_overrides() -> dict:
+    """Harvest jobs use this page's engine/model, not the wizard's.
+
+    A harvest is a single agent pass per run with no supervisor/judge loop,
+    so judge fields are cleared instead of inherited from the Protocol Wizard.
+    """
+    return {
+        "engine": _harvest_engine(),
+        "opencode_model": _harvest_model() or None,
+        "opencode_model_backup": None,
+        "supervisor_model": "",
+        "supervisor_model_backup": None,
+        "supervisor_reasoning": "",
+        "agent_reasoning": "",
+    }
+
+
 class HarvesterPanel:
     """Selection list + prompt/location form for one harvest launch."""
 
@@ -180,7 +226,7 @@ class HarvesterPanel:
                 ).classes("mono w-80").props("clearable debounce=250")
                 self.state_filter = ui.select(
                     {key: i18n.t(label) for key, label in _FILTERS.items()},
-                    value="completed", label=i18n.t("State"),
+                    value="terminal", label=i18n.t("State"),
                     on_change=self._on_filter,
                 ).classes("w-64")
                 theme.outline_button("Select matching", on_click=self._select_shown)
@@ -238,12 +284,47 @@ class HarvesterPanel:
                 self._scroll_pos = 0.0
                 self._scroll_guard_until = 0.0
 
-        engine = app_state.get("engine") or "opencode"
-        model = app_state.get("opencode_model") or i18n.t("(not set)")
         with theme.panel(
             "Harvest output", icon=icons.SECTION_HARVEST_OUTPUT,
-            subtitle=i18n.tr("Distilled by {engine} · {model}", engine=engine, model=model),
+            subtitle=i18n.t(
+                "Engine and model used by the harvester — independent of the "
+                "Protocol Wizard.",
+            ),
         ):
+            with ui.row().classes("sop-row"):
+                self.engine_select = ui.select(
+                    list(_HARVEST_ENGINES),
+                    value=_harvest_engine(),
+                    label=i18n.t("Harvester engine"),
+                    on_change=self._on_engine_change,
+                ).classes("w-48")
+                self.model_select = ui.select(
+                    _model_options(
+                        _harvest_model_candidates(), _harvest_model(),
+                    ),
+                    value=_harvest_model() or None,
+                    label=i18n.t("Harvester model"),
+                    with_input=True,
+                    new_value_mode="add-unique",
+                    on_change=self._on_model_change,
+                ).classes("w-96 mono").tooltip(
+                    i18n.t(
+                        "Pick from the engine's model list, or type to filter "
+                        "it; Enter keeps a typed id that is not listed.",
+                    ),
+                )
+                self.refresh_models_button = theme.icon_button(
+                    icons.REFRESH,
+                    "Re-read the harvester engine's model list.",
+                    on_click=lambda: self._refresh_models(
+                        self.refresh_models_button,
+                    ),
+                )
+            # Codex's model list is read from codex_base_url's /models, so the
+            # endpoint must be configurable here (copied from the wizard's
+            # Advanced section); without it codex never returns a model.
+            self.codex_config = ui.column().classes("w-full gap-1")
+            self._update_codex_config()
             # Where the files land is a decision-time fact: stays visible.
             self.location_input = ui.input(
                 i18n.t("Harvest location"), value=_default_location(),
@@ -284,12 +365,129 @@ class HarvesterPanel:
                     i18n.t("Harvest selected"), on_click=self._launch,
                 ).props("color=primary")
                 self.launch_status = ui.label("").classes("sop-hint")
+        self._schedule_model_autofetch()
         self._rebuild()
+
+    # --------------------------------------------------------- engine/model --
+
+    def _on_engine_change(self, event) -> None:
+        engine = str(event.value or "opencode").strip().lower()
+        if engine not in _HARVEST_ENGINES:
+            engine = "opencode"
+        app_state["harvest_engine"] = engine
+        app_state.schedule_save()
+        self._update_codex_config()
+        self._update_model_options()
+
+    def _on_model_change(self, event) -> None:
+        value = str(event.value or "").strip()
+        if not value:
+            return
+        app_state["harvest_model"] = value
+        app_state.schedule_save()
+
+    def _update_model_options(self) -> None:
+        current = _harvest_model()
+        self.model_select.options = _model_options(
+            _harvest_model_candidates(), current,
+        )
+        self.model_select.value = current or None
+        self.model_select.update()
+
+    async def _refresh_models(self, button=None) -> None:
+        from services.config.agent_models import fetch_agent_models
+
+        engine = _harvest_engine()
+        ui.notify(i18n.tr("Fetching {engine} model list…", engine=engine))
+        async with busy_buttons(*([button] if button is not None else [])):
+            models = await nicegui_run.io_bound(
+                fetch_agent_models,
+                engine,
+                app_state.get("opencode_executable") or "",
+                app_state.get("codex_base_url") or "",
+                app_state.get("codex_api_key") or "",
+            )
+        if models:
+            app_state.harvest_models = models
+            app_state.harvest_model_list_engine = engine
+            self._update_model_options()
+            ui.notify(
+                i18n.tr(
+                    "Fetched {n} {engine} models.",
+                    n=len(models), engine=engine,
+                ),
+            )
+            return
+        ui.notify(
+            i18n.tr(
+                "No models returned for {engine} (codex needs a base URL with "
+                "a /models endpoint; pi needs a working `pi --list-models`).",
+                engine=engine,
+            ),
+        )
+
+    def _codex_input(self, key: str, label: str, *, password: bool = False):
+        """One wizard-style bound input; edits write the shared setting."""
+        def _change(e) -> None:
+            app_state[key] = e.value
+            app_state.schedule_save()
+
+        return ui.input(
+            i18n.t(label),
+            value=app_state.get(key) or "",
+            password=password,
+            on_change=_change,
+        ).classes("w-72 mono")
+
+    def _update_codex_config(self) -> None:
+        """The wizard's codex endpoint fields, shown only when codex is set."""
+        self.codex_config.clear()
+        if _harvest_engine() != "codex":
+            return
+        with self.codex_config:
+            with ui.row().classes("sop-row"):
+                self._codex_input(
+                    "codex_base_url", "Codex base URL (responses API)",
+                )
+                self._codex_input(
+                    "codex_api_key", "Codex API key", password=True,
+                )
+
+    def _schedule_model_autofetch(self) -> None:
+        """Warm the model droplist once per page view, like the wizard."""
+        ui.timer(0.25, self._autofetch_models, once=True)
+
+    async def _autofetch_models(self) -> None:
+        from services.config.agent_models import fetch_agent_models
+
+        engine = _harvest_engine()
+        # A cache that already holds this engine's list needs no probe; the
+        # wizard's cache is reused when it matches, and a probe that already
+        # ran for this engine+endpoint is not repeated.
+        if app_state.harvest_model_list_engine == engine:
+            return
+        if app_state.model_list_engine == engine:
+            return
+        key = f"harvest::{engine}::{app_state.get('codex_base_url') or ''}"
+        if key in app_state.model_fetch_attempts:
+            return
+        app_state.model_fetch_attempts.add(key)
+        models = await nicegui_run.io_bound(
+            fetch_agent_models,
+            engine,
+            app_state.get("opencode_executable") or "",
+            app_state.get("codex_base_url") or "",
+            app_state.get("codex_api_key") or "",
+        )
+        if models:
+            app_state.harvest_models = models
+            app_state.harvest_model_list_engine = engine
+            self._update_model_options()
 
     # ------------------------------------------------------------ filters --
 
     def _visible(self) -> list[dict]:
-        states = _filter_states(str(self.state_filter.value or "completed"))
+        states = _filter_states(str(self.state_filter.value or "terminal"))
         query = str(self.match_input.value or "")
         return [
             run
@@ -467,6 +665,7 @@ class HarvesterPanel:
         app_state["harvest_dir"] = location
         save_and_apply_settings()
         sync_max_parallel_jobs()
+        overrides = _harvest_model_overrides()
         job_ids: list[str] = []
         batches: list[Path] = []
         try:
@@ -480,6 +679,7 @@ class HarvesterPanel:
                     harvest_job_ids=group,
                     harvest_prompt=prompt,
                     harvest_dir=str(batch),
+                    **overrides,
                 )
                 job_ids.append(self.manager.enqueue_job(HARVEST_JOB_TYPE, config))
         except Exception as exc:  # noqa: BLE001 - must never be silent
