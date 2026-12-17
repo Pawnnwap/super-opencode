@@ -356,9 +356,16 @@ _ZH: dict[str, str] = {
     "Applied to each run": "应用于每个运行",
     "Select at least one finished run.": "请至少选择一个已结束的运行。",
     "Set a harvest location.": "请设置收割位置。",
-    "Cannot create harvest folder: {error}": "无法创建收割文件夹：{error}",
     "Harvest launch failed: {detail}": "收割启动失败：{detail}",
+    "Harvest launch failed after {n} harvester(s) started ({ids}): {detail}": "收割启动失败（已有 {n} 个收割器启动：{ids}）：{detail}",
     "Harvest launched: {id} → {path}": "收割已启动：{id} → {path}",
+    "{n} harvesters launched: {ids}": "已启动 {n} 个收割器：{ids}",
+    "Parallel harvesters": "并行收割器",
+    "n > 1 deals the selected runs evenly over n harvesters, each running as "
+    "its own job in its own fresh harvest_<timestamp>/ folder. Harvesters "
+    "beyond Max parallel jobs wait in the queue.": "n > 1 时把所选运行平均分给 n 个收割器，"
+    "每个收割器作为独立任务运行，并写入各自新建的 harvest_<timestamp>/ 文件夹。"
+    "超出「最大并行任务数」的收割器会在队列中等待。",
     "Harvest Board": "收割板",
     "finished harvest jobs": "已结束的收割任务",
     "Harvest job {id} not found.": "收割任务 {id} 未找到。",

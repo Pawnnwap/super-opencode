@@ -273,6 +273,50 @@ def test_harvester_selection_marks_runs_already_harvested(tmp_path):
     assert str(batch).lower() in harvested["search"]
 
 
+def test_parallel_launch_enqueues_one_harvester_per_group(tmp_path, monkeypatch):
+    """n parallel deals the selection over n harvest jobs, one folder each.
+
+    The groups must be disjoint and cover the selection (every run is
+    harvested exactly once), and no two harvesters may share a batch folder -
+    they would overwrite each other's INDEX.md / HARVEST.md.
+    """
+    from types import SimpleNamespace
+
+    from services.webui.pages import harvest as page
+
+    monkeypatch.setattr(page, "save_and_apply_settings", lambda: None)
+    monkeypatch.setattr(page, "sync_max_parallel_jobs", lambda: None)
+    enqueued: list[tuple[str, object]] = []
+
+    def enqueue_job(job_type, config):
+        enqueued.append((job_type, config))
+        return f"harvest_{len(enqueued):08x}"
+
+    selected = ("run_a", "run_b", "run_c", "run_d", "run_e")
+    job_ids, batches, error = page.HarvesterPanel._enqueue_batch(
+        SimpleNamespace(manager=SimpleNamespace(enqueue_job=enqueue_job)),
+        page._split_for_parallel(selected, 2),
+        str(tmp_path),
+        "focus",
+    )
+
+    assert error is None
+    assert len(job_ids) == 2
+    assert [tuple(config.harvest_job_ids) for _t, config in enqueued] == [
+        ("run_a", "run_c", "run_e"),
+        ("run_b", "run_d"),
+    ]
+    assert len(set(batches)) == 2, "each harvester needs its own batch folder"
+    for (_job_type, config), batch in zip(enqueued, batches):
+        assert Path(config.harvest_dir) == batch == Path(config.workspace)
+        assert batch.is_dir()
+    # More harvesters than runs is capped: an empty group cannot be harvested.
+    assert page._split_for_parallel(("run_a", "run_b"), 9) == [
+        ("run_a",), ("run_b",),
+    ]
+    assert page._split_for_parallel(("run_a", "run_b"), 1) == [("run_a", "run_b")]
+
+
 def test_report_prefers_state_then_workspace_file(tmp_path):
     workspace = tmp_path / "study"
     workspace.mkdir()

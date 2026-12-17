@@ -47,6 +47,25 @@ def _filter_states(key: str) -> frozenset[str]:
     return frozenset({key})
 
 
+def _split_for_parallel(
+    job_ids: tuple[str, ...], workers: int,
+) -> list[tuple[str, ...]]:
+    """Deal the selected runs round-robin over *workers* harvesters.
+
+    Each group becomes its own harvest job, so the groups must be disjoint
+    and cover the whole selection; round-robin keeps the harvesters evenly
+    loaded whatever the selection size, and the page's newest-first order
+    survives inside each group. Asking for more harvesters than runs is
+    capped: a harvester with nothing to do would only fail with "no selected
+    runs".
+    """
+    count = max(1, min(int(workers or 1), len(job_ids)))
+    groups: list[list[str]] = [[] for _ in range(count)]
+    for index, job_id in enumerate(job_ids):
+        groups[index % count].append(job_id)
+    return [tuple(group) for group in groups]
+
+
 def _load_runs_and_problems(manager) -> tuple[list[dict], list[str]]:
     """Finished run records, their harvest mark, and what broke the mark.
 
@@ -233,6 +252,16 @@ class HarvesterPanel:
             ).classes("w-full mono").props("autogrow").style("min-height: 5rem")
             self.prompt_caption.set_text(_prompt_caption())
             with ui.row().classes("items-center gap-3"):
+                self.parallel_input = ui.number(
+                    i18n.t("Parallel harvesters"), value=1, min=1, max=16,
+                ).classes("w-40").tooltip(
+                    i18n.t(
+                        "n > 1 deals the selected runs evenly over n harvesters, "
+                        "each running as its own job in its own fresh "
+                        "harvest_<timestamp>/ folder. Harvesters beyond Max "
+                        "parallel jobs wait in the queue.",
+                    ),
+                )
                 self.launch_button = ui.button(
                     i18n.t("Harvest selected"), on_click=self._launch,
                 ).props("color=primary")
@@ -355,40 +384,56 @@ class HarvesterPanel:
     # ------------------------------------------------------------- launch --
 
     def _enqueue_batch(
-        self, job_ids: tuple[str, ...], batch: Path, location: str, prompt: str,
-    ) -> str:
+        self,
+        groups: list[tuple[str, ...]],
+        location: str,
+        prompt: str,
+    ) -> tuple[list[str], list[Path], Exception | None]:
         """The off-loop half of the launch: settings, config build, enqueue.
 
-        The enqueue's collision scan walks the whole job store; on the loop
+        One harvest job per group, each inside its own fresh batch folder, so
+        parallel harvesters never write the same INDEX.md / HARVEST.md. The
+        enqueue's collision scan walks the whole job store; on the loop
         thread that froze serving for 40s+ while jobs streamed logs to the
         same directory (2026-12-15). Runs on the io_bound worker thread.
+
+        Returns ``(job_ids, batches, error)``. A failure is returned instead
+        of raised once harvesters are queued: those jobs keep running, so the
+        operator has to be told which ones exist. Folder creation, config
+        build and enqueue can fail with OSError (folder or job store write)
+        or KeyError (a missing setting) as well as the workspace-collision
+        ValueError. Only ValueError was caught, so the rest escaped to
+        NiceGUI's default handler - a stderr line the browser never shows -
+        leaving the operator with a Harvest click that silently did nothing.
         """
         app_state["harvest_prompt"] = prompt
         app_state["harvest_dir"] = location
         save_and_apply_settings()
         sync_max_parallel_jobs()
-        # Config build + enqueue can fail with OSError (job store write) or
-        # KeyError (a missing setting) as well as the workspace-collision
-        # ValueError. Only ValueError was caught, so the rest escaped to
-        # NiceGUI's default handler - a stderr line the browser never shows -
-        # leaving the operator with a Harvest click that silently did nothing.
+        job_ids: list[str] = []
+        batches: list[Path] = []
         try:
-            config = build_supervisor_config(
-                app_state.as_mapping(),
-                protocol_path=batch / "protocol.md",
-                workspace=batch,
-                harvest_job_ids=job_ids,
-                harvest_prompt=prompt,
-                harvest_dir=str(batch),
-            )
-            job_id = self.manager.enqueue_job(HARVEST_JOB_TYPE, config)
-        except Exception:
-            try:
-                batch.rmdir()
-            except OSError:
-                pass
-            raise
-        return job_id
+            for group in groups:
+                batch = make_batch_dir(location)
+                batches.append(batch)
+                config = build_supervisor_config(
+                    app_state.as_mapping(),
+                    protocol_path=batch / "protocol.md",
+                    workspace=batch,
+                    harvest_job_ids=group,
+                    harvest_prompt=prompt,
+                    harvest_dir=str(batch),
+                )
+                job_ids.append(self.manager.enqueue_job(HARVEST_JOB_TYPE, config))
+        except Exception as exc:  # noqa: BLE001 - must never be silent
+            # Drop the folders no harvester claimed, so a retry starts clean.
+            for batch in batches[len(job_ids):]:
+                try:
+                    batch.rmdir()
+                except OSError:
+                    pass
+            return job_ids, batches[: len(job_ids)], exc
+        return job_ids, batches, None
 
     async def _launch(self) -> None:
         job_ids = tuple(
@@ -406,19 +451,14 @@ class HarvesterPanel:
         prompt = (
             str(self.prompt_input.value or "").strip() or DEFAULT_HARVEST_PROMPT
         )
-        try:
-            batch = make_batch_dir(location)
-        except OSError as exc:
-            ui.notify(
-                i18n.tr("Cannot create harvest folder: {error}", error=exc),
-                type="negative",
-            )
-            return
+        groups = _split_for_parallel(
+            job_ids, int(float(self.parallel_input.value or 1)),
+        )
 
         async with busy_buttons(self.launch_button):
             try:
-                job_id = await nicegui_run.io_bound(
-                    self._enqueue_batch, job_ids, batch, location, prompt,
+                result = await nicegui_run.io_bound(
+                    self._enqueue_batch, groups, location, prompt,
                 )
             except Exception as exc:  # noqa: BLE001 - must never be silent
                 ui.notify(
@@ -429,14 +469,43 @@ class HarvesterPanel:
                     type="negative",
                 )
                 return
-        if job_id is None:
+        if result is None:
             # The off-loop call was cancelled (client dropped mid-launch) or
-            # the app is shutting down; io_bound returns None, not a job id.
+            # the app is shutting down; io_bound returns None, not a result.
             return
-        ui.notify(
-            i18n.tr("Harvest launched: {id} → {path}", id=job_id, path=batch),
-        )
-        ui.navigate.to(f"/harvest/{job_id}")
+        launched, batches, error = result
+        if error is not None:
+            detail = f"{type(error).__name__}: {str(error)[:400]}"
+            if launched:
+                ui.notify(
+                    i18n.tr(
+                        "Harvest launch failed after {n} harvester(s) started "
+                        "({ids}): {detail}",
+                        n=len(launched), ids=", ".join(launched), detail=detail,
+                    ),
+                    type="negative",
+                )
+            else:
+                ui.notify(
+                    i18n.tr("Harvest launch failed: {detail}", detail=detail),
+                    type="negative",
+                )
+            return
+        if len(launched) == 1:
+            ui.notify(
+                i18n.tr(
+                    "Harvest launched: {id} → {path}",
+                    id=launched[0], path=batches[0],
+                ),
+            )
+        else:
+            ui.notify(
+                i18n.tr(
+                    "{n} harvesters launched: {ids}",
+                    n=len(launched), ids=", ".join(launched),
+                ),
+            )
+        ui.navigate.to(f"/harvest/{launched[0]}")
 
 
 async def render(job_id: str = "") -> None:
