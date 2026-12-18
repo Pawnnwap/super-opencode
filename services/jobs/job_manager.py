@@ -534,15 +534,44 @@ class JobManager:
         if loop is not None:
             self._request_loop_stop(loop)
 
-        def _transition(state):
-            if state.get("state") in TERMINAL_JOB_STATES:
-                return
-            state["state"] = "STOPPING"
-            state["heartbeat_at"] = time.time()
-            state["cancel_requested_at"] = time.time()
-            state["cancel_phase"] = "signalled"
+        # A PENDING record this process never claimed has no worker thread to
+        # drain it: finalize it CANCELLED directly, exactly as StoreJobClient
+        # does. Without this, a batch cancel issued by the worker daemon left
+        # queued replicas in STOPPING forever and blocked the auto-harvest.
+        claim = None
+        if locally_active:
+            worker_owns_claim = True
+        else:
+            claim = FileLock(self.store.store_dir / f"{job_id}.claim")
+            worker_owns_claim = not claim.acquire()
+            if not worker_owns_claim:
+                claim.release()
+                claim = None
+        try:
 
-        self.store.update_job_state(job_id, _transition)
+            def _transition(state):
+                if state.get("state") in TERMINAL_JOB_STATES:
+                    return
+                state["state"] = "STOPPING" if worker_owns_claim else "CANCELLED"
+                state["heartbeat_at"] = time.time()
+                state["cancel_requested_at"] = time.time()
+                state["cancel_phase"] = (
+                    "signalled" if worker_owns_claim else "complete"
+                )
+                if not worker_owns_claim:
+                    state["cancel_finished_at"] = time.time()
+
+            self.store.update_job_state(job_id, _transition)
+        finally:
+            if claim is not None:
+                claim.release()
+        if not worker_owns_claim:
+            # No worker will consume this sentinel: the job is already
+            # terminal, so leave no stale *.cancel behind.
+            try:
+                self._cancel_sentinel_path(job_id).unlink(missing_ok=True)
+            except OSError:
+                pass
         self.store.append_log(
             job_id, {"level": "warn", "msg": "Job cancelled by user."}
         )

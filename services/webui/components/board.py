@@ -13,6 +13,7 @@ from nicegui import run as nicegui_run
 from nicegui import ui
 
 from services.jobs.harvest import HARVEST_JOB_TYPE, harvest_batch_dir, scan_harvest_dirs
+from services.jobs.batch_schedule import load_batch_schedules
 from services.jobs.job_states import (
     ACTIVE_JOB_STATES,
     ATTENTION_JOB_STATES,
@@ -99,6 +100,7 @@ class JobBoard:
     _collected: ClassVar[dict[str, str]] = {}
     _harvest_problems: ClassVar[list[str]] = []
     _harvest_problem_signature: ClassVar[tuple[str, ...]] = ()
+    _batch_schedules: ClassVar[dict[str, dict]] = {}
 
     def __init__(
         self,
@@ -129,6 +131,7 @@ class JobBoard:
         # collected" and buys a duplicate harvest).
         self._harvest_problems: list[str] = []
         self._harvest_problem_signature: tuple[str, ...] = ()
+        self._batch_schedules = {}
 
         self._build_filters()
         self._empty_signature = None
@@ -240,6 +243,9 @@ class JobBoard:
         # harvested themselves, so that board skips the directory scans.
         if self.job_type == "run":
             self._collected, self._harvest_problems = scan_harvest_dirs(harvest_dirs)
+            self._batch_schedules = load_batch_schedules(
+                getattr(store, "store_dir", None),
+            )
             signature = tuple(self._harvest_problems)
             if signature and signature != self._harvest_problem_signature:
                 logger.warning("harvest mark incomplete: %s", "; ".join(signature))
@@ -501,15 +507,19 @@ class JobBoard:
         of the board (History included) on every tick.
         """
         status = job["status"]
+        batch_id = status.get("batch_id") or ""
+        schedule = self._batch_schedules.get(batch_id) if batch_id else None
         return (
             job["id"],
             status.get("state", ""),
             workspace_name(job),
-            status.get("batch_id") or "",
+            batch_id,
             status.get("replica_index"),
             # A harvest finishing changes a history card, so the mark is part
             # of what the card renders.
             self._collected.get(job["id"], ""),
+            (schedule or {}).get("status", ""),
+            (schedule or {}).get("cancel_at", 0),
         )
 
     def _render_active(self, active: list[dict]) -> None:
@@ -667,6 +677,31 @@ class JobBoard:
                     i18n.t("Cancel batch"),
                     on_click=lambda b=batch_id: self._cancel_batch(b),
                 ).props("flat dense color=red")
+            schedule = self._batch_schedules.get(batch_id) or {}
+            schedule_status = str(schedule.get("status") or "")
+            if schedule_status in {"scheduled", "cancelling"}:
+                with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
+                    ui.icon(icons.SCHEDULED_CANCEL).classes("sop-icon-accent")
+                    if schedule_status == "scheduled":
+                        try:
+                            stamp = time.strftime(
+                                "%Y-%m-%d %H:%M",
+                                time.localtime(float(schedule.get("cancel_at") or 0)),
+                            )
+                        except (TypeError, ValueError, OSError):
+                            stamp = "?"
+                        ui.label(
+                            i18n.tr("Scheduled cancel: {time}", time=stamp),
+                        ).classes("sop-jobcard__meta mono").tooltip(
+                            i18n.t(
+                                "After cancellation the whole batch is harvested "
+                                "automatically."
+                            ),
+                        )
+                    else:
+                        ui.label(i18n.t("Cancelling batch…")).classes(
+                            "sop-jobcard__meta",
+                        )
             with ui.row().classes("w-full gap-1 flex-wrap"):
                 for member in sorted(
                     members,

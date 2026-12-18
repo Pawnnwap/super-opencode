@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from nicegui import run as nicegui_run
@@ -165,14 +166,40 @@ def _render_launch_form(
             ).tooltip(
                 i18n.t("How each parallel instance's workspace is seeded."),
             ).classes("w-72")
+            # Plain text input, not type=datetime-local: the native control's
+            # empty-state placeholder ("yyyy/mm/日" under a Chinese browser)
+            # follows the browser locale and cannot be overridden from web
+            # code. The explicit placeholder pins the displayed format.
+            scheduled_cancel = ui.input(
+                i18n.t("Scheduled cancel (optional)"),
+                value="",
+                placeholder="yyyy/mm/dd hh:mm",
+            ).classes("w-56").tooltip(
+                i18n.t(
+                    "Local date/time to cancel this batch; when reached, the "
+                    "whole batch is cancelled and then harvested automatically. "
+                    "Requires Parallel instances > 1."
+                ),
+            )
 
         def _launch_batch(
-            count: int, *, init_mode: str, plan_rounds: int, occam: bool, skills: bool,
+            count: int,
+            *,
+            init_mode: str,
+            plan_rounds: int,
+            occam: bool,
+            skills: bool,
+            cancel_at: float | None = None,
         ) -> list[str]:
             from services.webui.batch_launch import launch_study_batch
 
             save_and_apply_settings()
             sync_max_parallel_jobs()
+            harvest_config = None
+            if cancel_at is not None:
+                from services.webui.pages.harvest import harvest_config_template
+
+                harvest_config = harvest_config_template(workspace)
             _batch_id, job_ids, _cfgs = launch_study_batch(
                 app_state.as_mapping(),
                 get_job_manager(),
@@ -182,16 +209,49 @@ def _render_launch_form(
                 plan_mode_rounds=plan_rounds,
                 enable_occam_razor=occam,
                 enable_supervisor_skills=skills,
+                cancel_at=cancel_at,
+                harvest_config=harvest_config,
             )
             return job_ids
 
         async def _launch() -> None:
+            count = int(replicas.value or 1)
+            cancel_at: float | None = None
+            raw_cancel = str(scheduled_cancel.value or "").strip()
+            if raw_cancel:
+                from services.jobs.batch_schedule import parse_cancel_at
+
+                try:
+                    cancel_at = parse_cancel_at(raw_cancel)
+                except ValueError:
+                    ui.notify(
+                        i18n.tr(
+                            "Invalid scheduled cancel time: {value}",
+                            value=raw_cancel,
+                        ),
+                        type="negative",
+                    )
+                    return
+                if cancel_at is None or cancel_at <= time.time():
+                    ui.notify(
+                        i18n.t("Scheduled cancel time must be in the future."),
+                        type="warning",
+                    )
+                    return
+                if count <= 1:
+                    ui.notify(
+                        i18n.t(
+                            "Scheduled cancel requires a batch (Parallel "
+                            "instances > 1)."
+                        ),
+                        type="warning",
+                    )
+                    return
             # The enqueue walks the whole job store and builds configs; it
             # runs off the event loop (io_bound) so serving keeps going while
             # it works. The button stays disabled until it settles - a rapid
             # double click cannot launch the same task twice.
             async with busy_buttons(launch_button):
-                count = int(replicas.value or 1)
                 try:
                     if count > 1:
                         job_ids = await nicegui_run.io_bound(
@@ -201,15 +261,29 @@ def _render_launch_form(
                             plan_rounds=int(plan_rounds.value or 0),
                             occam=bool(occam.value),
                             skills=bool(skills.value),
+                            cancel_at=cancel_at,
                         )
                         if job_ids is None:
                             return
-                        ui.notify(
-                            i18n.tr(
-                                "Batch launched: {n} instance(s)",
-                                n=len(job_ids),
-                            ),
-                        )
+                        if cancel_at is not None:
+                            ui.notify(
+                                i18n.tr(
+                                    "Batch launched: {n} instance(s) · cancel "
+                                    "scheduled at {time}",
+                                    n=len(job_ids),
+                                    time=time.strftime(
+                                        "%Y-%m-%d %H:%M",
+                                        time.localtime(cancel_at),
+                                    ),
+                                ),
+                            )
+                        else:
+                            ui.notify(
+                                i18n.tr(
+                                    "Batch launched: {n} instance(s)",
+                                    n=len(job_ids),
+                                ),
+                            )
                         target = f"/run/{job_ids[0]}"
                     else:
                         job_id = await nicegui_run.io_bound(

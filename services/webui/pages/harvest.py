@@ -199,6 +199,30 @@ def _harvest_model_overrides() -> dict:
     }
 
 
+def harvest_config_template(workspace: Path | None = None) -> dict:
+    """Snapshot the Harvester page's settings for an automatic batch harvest.
+
+    The worker daemon builds the real harvest job after a scheduled cancel
+    completes; this template carries the same location, prompt and
+    harvester engine/model a manual launch would use, with secrets encrypted
+    by ``SupervisorConfig.to_state_dict``.
+    """
+    location = _default_location()
+    if not location and workspace is not None:
+        location = str(Path(workspace) / "harvest")
+    prompt = _default_prompt()
+    template = build_supervisor_config(
+        app_state.as_mapping(),
+        protocol_path=Path(location) / "protocol.md",
+        workspace=Path(location),
+        harvest_job_ids=(),
+        harvest_prompt=prompt,
+        harvest_dir=location,
+        **_harvest_model_overrides(),
+    )
+    return template.to_state_dict()
+
+
 class HarvesterPanel:
     """Selection list + prompt/location form for one harvest launch."""
 

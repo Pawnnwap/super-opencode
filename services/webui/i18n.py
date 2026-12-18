@@ -408,6 +408,17 @@ _ZH: dict[str, str] = {
     "{n} running": "{n} 运行中",
     "Cancel batch": "取消批次",
     "Cancelled {n} job(s) of batch {id}": "已取消批次 {id} 的 {n} 个任务",
+    "Scheduled cancel (optional)": "定时取消（可选）",
+    "Local date/time to cancel this batch; when reached, the whole batch is "
+    "cancelled and then harvested automatically. Requires Parallel instances "
+    "> 1.": "本地日期/时间：到点后取消该批次，并自动收割整个批次。仅适用于并行实例数 > 1 的批次。",
+    "Invalid scheduled cancel time: {value}": "无效的定时取消时间：{value}",
+    "Scheduled cancel time must be in the future.": "定时取消时间必须晚于当前时间。",
+    "Scheduled cancel requires a batch (Parallel instances > 1).": "定时取消仅适用于批次（并行实例数 > 1）。",
+    "Batch launched: {n} instance(s) · cancel scheduled at {time}": "批次已启动：{n} 个实例 · 定时取消于 {time}",
+    "Scheduled cancel: {time}": "定时取消：{time}",
+    "After cancellation the whole batch is harvested automatically.": "取消完成后将自动收割整个批次。",
+    "Cancelling batch…": "正在取消批次…",
     "Harvested into {folder}": "已收割到 {folder}",
     "Stop this run": "停止本次运行",
     "Open the live screen": "打开实时界面",

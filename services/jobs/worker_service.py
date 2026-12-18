@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from services.config.settings import sanitize_proxy_env
+from services.jobs.batch_schedule import process_due_batch_schedules
 from services.jobs.code_freshness import code_fingerprint, freshness_action
 from services.jobs.file_lock import FileLock
 from services.jobs.job_manager import JobManager, claim_order
@@ -520,6 +521,12 @@ def main() -> int:
                     )
                 applied_settings = dict(settings)
                 logger.info("applied settings: %s", applied_settings)
+
+            # Scheduled batch cancels + their automatic harvests. Runs before
+            # the pending scan so replicas still queued are cancelled rather
+            # than claimed for a new turn.
+            pulse.note("batch-schedules")
+            process_due_batch_schedules(manager, now)
 
             pending: list[tuple[tuple, str]] = []
             job_ids = manager.store.list_jobs()

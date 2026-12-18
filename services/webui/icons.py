@@ -56,6 +56,7 @@ BRAND = "terminal"
 WORKSPACE = "folder"  # marks a workspace path
 OPEN_FOLDER = "folder_open"  # the ACTION "reveal this folder"
 BATCH = "folder_copy"  # a parallel study batch
+SCHEDULED_CANCEL = "event"  # a batch cancel scheduled for a future time
 HARVESTED = "archive"  # "this run was already collected"
 LANGUAGE = "translate"
 MENU = "menu"

@@ -195,17 +195,24 @@ def launch_study_batch(
     workspace: Path,
     replicas: int,
     init_mode: str = "copy",
+    *,
+    cancel_at: float | None = None,
+    harvest_config: dict[str, Any] | None = None,
     **overrides,
 ) -> tuple[str, list[str], list[SupervisorConfig]]:
     """Provision N replicas of ``workspace`` and enqueue one run per replica.
 
     Returns ``(batch_id, job_ids, configs)``. The caller decides navigation
-    (usually to the first replica's live screen).
+    (usually to the first replica's live screen). ``cancel_at`` (optional
+    epoch seconds) schedules a batch cancel + automatic harvest of the whole
+    batch; ``harvest_config`` is the serialized harvest config template.
     """
     if replicas < 1:
         raise ValueError("replicas must be >= 1")
     if init_mode not in INIT_MODES:
         raise ValueError(f"init_mode must be one of {INIT_MODES}")
+    if cancel_at is not None and not harvest_config:
+        raise ValueError("scheduled cancel requires harvest_config")
 
     batch_id = f"study_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
     parent = workspace.parent / f"{workspace.name}_studies"
@@ -235,6 +242,20 @@ def launch_study_batch(
                 )
             )
             configs.append(config)
+        if cancel_at is not None:
+            from services.jobs.batch_schedule import schedule_batch_cancel
+
+            store = getattr(manager, "store", None)
+            if store is None:
+                raise ValueError(
+                    "job manager has no store for the scheduled cancel",
+                )
+            schedule_batch_cancel(
+                store.store_dir,
+                batch_id,
+                cancel_at,
+                harvest_config or {},
+            )
     except Exception as exc:
         # Partial provisioning: drop the replicas that never got enqueued
         # so a retry doesn't trip over stale directories.
