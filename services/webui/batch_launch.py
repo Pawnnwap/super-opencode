@@ -198,6 +198,7 @@ def launch_study_batch(
     *,
     cancel_at: float | None = None,
     harvest_config: dict[str, Any] | None = None,
+    harvest_parallel: int = 1,
     **overrides,
 ) -> tuple[str, list[str], list[SupervisorConfig]]:
     """Provision N replicas of ``workspace`` and enqueue one run per replica.
@@ -255,6 +256,7 @@ def launch_study_batch(
                 batch_id,
                 cancel_at,
                 harvest_config or {},
+                harvest_parallel=harvest_parallel,
             )
     except Exception as exc:
         # Partial provisioning: drop the replicas that never got enqueued

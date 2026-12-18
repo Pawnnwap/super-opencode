@@ -47,6 +47,7 @@ _PERSIST_KEYS = [
     "harvest_dir",
     "harvest_engine",
     "harvest_model",
+    "harvest_parallel",
     "enable_occam_razor",
     "access_policy_enabled",
     "access_whitelist",
@@ -104,6 +105,8 @@ DEFAULTS: dict = {
     "harvest_dir": "",
     "harvest_engine": "opencode",
     "harvest_model": "",
+    # Harvester page's parallel count; a scheduled batch cancel snapshots it.
+    "harvest_parallel": 1,
     "protected_files": [],
     # Hard path policy: cwd is read/write, whitelist entries are read-only,
     # everything else is denied for every backend.

@@ -96,6 +96,26 @@ def match_query(query: str, haystack: str) -> bool:
     return not needle or needle in haystack
 
 
+def split_for_parallel(
+    job_ids: tuple[str, ...], workers: int,
+) -> list[tuple[str, ...]]:
+    """Deal the selected runs round-robin over *workers* harvesters.
+
+    Each group becomes its own harvest job, so the groups must be disjoint
+    and cover the whole selection; round-robin keeps the harvesters evenly
+    loaded whatever the selection size, and the caller's order survives
+    inside each group. Asking for more harvesters than runs is capped: a
+    harvester with nothing to do would only fail with "no selected runs".
+    Shared by the Harvester page's manual launch and the scheduled batch
+    cancel's automatic harvest, so both deal the selection identically.
+    """
+    count = max(1, min(int(workers or 1), len(job_ids)))
+    groups: list[list[str]] = [[] for _ in range(count)]
+    for index, job_id in enumerate(job_ids):
+        groups[index % count].append(job_id)
+    return [tuple(group) for group in groups]
+
+
 def run_slug(job_id: str, state: dict[str, Any]) -> str:
     """Folder name for one run: workspace basename plus the unique job id."""
     config = state.get("config") or {}
@@ -433,6 +453,7 @@ __all__ = [
     "run_slug",
     "scan_harvest_dirs",
     "search_text",
+    "split_for_parallel",
     "synthesis_prompt",
     "unique_child",
     "write_run_baseline",

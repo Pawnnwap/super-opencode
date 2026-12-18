@@ -4,8 +4,9 @@ Contract:
 - the optional cancel time is an absolute local datetime, persisted in the
   job store (not in the browser page);
 - the worker poll cancels every still-active replica through ``cancel_batch``
-  and, once every replica is terminal, enqueues ONE harvest job covering the
-  whole batch regardless of each replica's final state;
+  and, once every replica is terminal, enqueues harvest job(s) covering the
+  whole batch regardless of each replica's final state (one job per parallel
+  group when the snapshot asked for n > 1 harvesters);
 - harvest config is snapshotted at launch (engine/model/prompt/location),
   secrets stay encrypted on disk, and the fresh harvest folder is created at
   harvest time;
@@ -21,10 +22,14 @@ from pathlib import Path
 
 from services.config.supervisor_config_builder import build_supervisor_config
 from services.jobs.batch_schedule import (
+    _patch_schedule,
     load_batch_schedules,
     parse_cancel_at,
     process_due_batch_schedules,
+    remove_batch_schedule,
     schedule_batch_cancel,
+    update_batch_cancel,
+    validate_cancel_at,
 )
 from services.jobs.job_manager import JobManager
 from services.jobs.job_states import ACTIVE_JOB_STATES
@@ -217,12 +222,164 @@ def test_due_schedule_cancels_and_harvests_every_member(tmp_path):
 
     record = load_batch_schedules(store.store_dir)["study_x"]
     assert record["status"] == "done"
-    assert record["harvest_job_id"] == "harvest_00000001"
-    assert record["harvest_batch_dir"] == str(batch_dir)
+    assert record["harvest_job_ids"] == ["harvest_00000001"]
+    assert record["harvest_batch_dirs"] == [str(batch_dir)]
     assert record["harvest_config"] == {}
     # Completed schedules never re-enqueue on later polls.
     assert process_due_batch_schedules(manager, now=now + 10) == []
     assert len(manager.enqueued) == 1
+
+
+def test_parallel_harvesters_split_the_batch(tmp_path):
+    """The scheduled harvest reuses the Harvester page's parallel number:
+    members are dealt round-robin over n harvest jobs, each with its own
+    fresh folder, exactly like the manual launch does."""
+    store = JobStateStore(str(tmp_path / "store"))
+    for index, state in (
+        (1, "SUCCESS"), (2, "SUCCESS"), (3, "CANCELLED"), (4, "BLOCKED"),
+    ):
+        _save_run(store, f"run_{index}", state, index=index)
+    manager = FakeManager(store)
+    now = time.time()
+    schedule_batch_cancel(
+        store.store_dir,
+        "study_x",
+        now - 1,
+        _harvest_template(tmp_path),
+        harvest_parallel=2,
+    )
+
+    process_due_batch_schedules(manager, now=now)
+
+    assert len(manager.enqueued) == 2
+    groups = [config.harvest_job_ids for _job_type, config in manager.enqueued]
+    assert groups == [("run_1", "run_3"), ("run_2", "run_4")]
+    assert len({config.harvest_dir for _t, config in manager.enqueued}) == 2
+    record = load_batch_schedules(store.store_dir)["study_x"]
+    assert record["status"] == "done"
+    assert len(record["harvest_job_ids"]) == 2
+    assert len(record["harvest_batch_dirs"]) == 2
+
+
+def test_validate_cancel_at_rejects_past_and_garbage():
+    """The launch form and the board dialog share this gate."""
+    now = time.time()
+    future = datetime.fromtimestamp(now + 600).strftime("%Y/%m/%d %H:%M")
+    assert validate_cancel_at(future, now=now) > now
+    past = datetime.fromtimestamp(now - 60).strftime("%Y/%m/%d %H:%M")
+    for bad in ("", past, "not-a-date"):
+        try:
+            validate_cancel_at(bad, now=now)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{bad!r} must be rejected")
+
+
+def test_update_batch_cancel_moves_a_scheduled_batch(tmp_path):
+    """A running batch's cancel time stays editable: the record is moved,
+    every other field (harvest snapshot) survives, and the worker now fires
+    at the new time."""
+    store = JobStateStore(str(tmp_path / "store"))
+    _save_run(store, "run_a", "RUNNING", index=1)
+    manager = FakeManager(store)
+    now = time.time()
+    schedule_batch_cancel(
+        store.store_dir, "study_x", now + 3600, _harvest_template(tmp_path),
+    )
+
+    updated = update_batch_cancel(store.store_dir, "study_x", now + 7200)
+
+    assert updated["cancel_at"] == now + 7200
+    assert updated["status"] == "scheduled"
+    assert updated["harvest_config"]["engine"] == "pi"
+    record = load_batch_schedules(store.store_dir)["study_x"]
+    assert record["cancel_at"] == now + 7200
+    # The new time governs the poll: not yet due, then due exactly at it.
+    assert process_due_batch_schedules(manager, now=now + 3600) == []
+    events = process_due_batch_schedules(manager, now=now + 7300)
+    assert events and manager.cancelled_batches == ["study_x"]
+
+
+def test_update_and_remove_refuse_non_editable_records(tmp_path):
+    store = JobStateStore(str(tmp_path / "store"))
+    _save_run(store, "run_a", "RUNNING", index=1)
+    now = time.time()
+
+    # A batch that never had a schedule cannot be "updated".
+    try:
+        update_batch_cancel(store.store_dir, "study_x", now + 60)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("update without a schedule must raise")
+    assert load_batch_schedules(store.store_dir) == {}
+
+    # Once the cancel has begun, the time cannot move and the record cannot
+    # be removed (the automatic harvest still has to follow it).
+    schedule_batch_cancel(store.store_dir, "study_x", now - 1, {})
+    # drain=True leaves the member STOPPING, so the record stays "cancelling".
+    manager = FakeManager(store, drain=True)
+    process_due_batch_schedules(manager, now=now)
+    record = load_batch_schedules(store.store_dir)["study_x"]
+    assert record["status"] == "cancelling"
+    try:
+        update_batch_cancel(store.store_dir, "study_x", now + 600)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("update while cancelling must raise")
+    try:
+        remove_batch_schedule(store.store_dir, "study_x")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("remove while cancelling must raise")
+    # A failed record stays removable so the file does not grow forever.
+    # Persist the failed state through the store; editing the loaded copy
+    # only would leave "scheduled" on disk and test the wrong branch.
+    schedule_batch_cancel(store.store_dir, "study_y", now + 60, {})
+    _patch_schedule(store.store_dir, "study_y", status="failed")
+    assert load_batch_schedules(store.store_dir)["study_y"]["status"] == "failed"
+    assert remove_batch_schedule(store.store_dir, "study_y") is True
+
+
+def test_schedule_cancel_refuses_to_replace_a_cancelling_record(tmp_path):
+    """An in-flight cancel owns the record: replacing it would lose the
+    automatic harvest that follows the cancel."""
+    store = JobStateStore(str(tmp_path / "store"))
+    _save_run(store, "run_a", "RUNNING", index=1)
+    now = time.time()
+    schedule_batch_cancel(store.store_dir, "study_x", now - 1, {})
+    manager = FakeManager(store, drain=True)
+    process_due_batch_schedules(manager, now=now)
+    assert load_batch_schedules(store.store_dir)["study_x"]["status"] == "cancelling"
+
+    try:
+        schedule_batch_cancel(store.store_dir, "study_x", now + 600, {})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("replacing an in-flight cancel must raise")
+    record = load_batch_schedules(store.store_dir)["study_x"]
+    assert record["status"] == "cancelling"
+    assert record["cancel_at"] == now - 1
+
+
+def test_remove_batch_schedule_drops_a_scheduled_batch(tmp_path):
+    """Remove = let the batch run on: no cancel, no automatic harvest."""
+    store = JobStateStore(str(tmp_path / "store"))
+    _save_run(store, "run_a", "RUNNING", index=1)
+    manager = FakeManager(store)
+    now = time.time()
+    schedule_batch_cancel(store.store_dir, "study_x", now - 1, {})
+
+    assert remove_batch_schedule(store.store_dir, "study_x") is True
+    assert remove_batch_schedule(store.store_dir, "study_x") is False
+    assert load_batch_schedules(store.store_dir) == {}
+    assert process_due_batch_schedules(manager, now=now) == []
+    assert manager.cancelled_batches == []
+    assert manager.enqueued == []
 
 
 def test_future_schedule_waits_until_cancel_time(tmp_path):

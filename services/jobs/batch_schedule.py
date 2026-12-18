@@ -4,8 +4,9 @@ A study batch launched from the Live Run page may carry an optional absolute
 cancel time. The UI writes one entry to ``batch_schedules.json`` in the job
 store; the worker daemon's poll loop (:mod:`services.jobs.worker_service`)
 executes due entries: it cancels every still-active replica through the normal
-``cancel_batch`` path and, once every replica is terminal, enqueues one
-``harvest`` job over the whole batch.
+``cancel_batch`` path and, once every replica is terminal, enqueues the
+batch's ``harvest`` job(s) — one per parallel group of the snapshot's
+``harvest_parallel`` count.
 
 Keeping the schedule in the job store (not in the browser page) means closing
 the page or restarting either process does not lose it. The harvest config
@@ -28,7 +29,11 @@ from pathlib import Path
 from typing import Any
 
 from services.jobs.file_lock import FileLock
-from services.jobs.harvest import HARVEST_JOB_TYPE, make_batch_dir
+from services.jobs.harvest import (
+    HARVEST_JOB_TYPE,
+    make_batch_dir,
+    split_for_parallel,
+)
 from services.jobs.job_states import ACTIVE_JOB_STATES, TERMINAL_JOB_STATES
 from supervisor.security.redaction import redact_text
 from supervisor.security.secrets import decrypt_secrets
@@ -55,6 +60,19 @@ def parse_cancel_at(text: str) -> float | None:
     except ValueError as exc:
         raise ValueError(f"invalid date/time: {raw!r}") from exc
     return value.timestamp()
+
+
+def validate_cancel_at(raw: str, now: float | None = None) -> float:
+    """Parse a UI-entered cancel time; raises ValueError when unusable.
+
+    Shared by the launch form and the board's mid-run schedule editing so
+    both reject a past time exactly the same way.
+    """
+    epoch = parse_cancel_at(raw)
+    current = time.time() if now is None else float(now)
+    if epoch is None or epoch <= current:
+        raise ValueError("cancel time must be in the future")
+    return epoch
 
 
 def schedule_path(store_dir: str | Path) -> Path:
@@ -120,8 +138,14 @@ def schedule_batch_cancel(
     batch_id: str,
     cancel_at: float,
     harvest_config: dict[str, Any],
+    harvest_parallel: int = 1,
 ) -> dict[str, Any]:
-    """Persist a scheduled cancel + auto-harvest for one batch."""
+    """Persist a scheduled cancel + auto-harvest for one batch.
+
+    ``harvest_parallel`` is the Harvester page's "Parallel harvesters"
+    number snapshotted at launch: how the batch members are dealt over
+    harvest jobs once the cancel completes.
+    """
     now = time.time()
     record: dict[str, Any] = {
         "batch_id": str(batch_id),
@@ -129,14 +153,23 @@ def schedule_batch_cancel(
         "status": "scheduled",
         "created_at": now,
         "updated_at": now,
+        "harvest_parallel": max(1, int(harvest_parallel or 1)),
         "harvest_config": dict(harvest_config),
         "cancelled_job_ids": [],
-        "harvest_job_id": "",
-        "harvest_batch_dir": "",
         "error": "",
     }
 
     def _add(schedules: dict[str, dict[str, Any]]) -> None:
+        existing = schedules.get(record["batch_id"])
+        if isinstance(existing, dict) and str(
+            existing.get("status") or "",
+        ) == "cancelling":
+            # Replacing a record whose cancel is already in flight would
+            # strand the automatic harvest that follows it.
+            raise ValueError(
+                f"batch {record['batch_id']} is already cancelling; the "
+                "schedule cannot be replaced",
+            )
         schedules[record["batch_id"]] = record
 
     _mutate_schedules(store_dir, _add)
@@ -160,6 +193,63 @@ def _patch_schedule(
 
     _mutate_schedules(store_dir, _apply)
     return updated
+
+
+def update_batch_cancel(
+    store_dir: str | Path,
+    batch_id: str,
+    cancel_at: float,
+) -> dict[str, Any]:
+    """Move the cancel time of a still-scheduled batch; raises ValueError.
+
+    Only a ``scheduled`` record is editable: once the worker has begun the
+    cancel (``cancelling``) or the schedule reached a final state, the time
+    has no meaning anymore.
+    """
+    epoch = float(cancel_at)
+    updated: dict[str, Any] = {}
+
+    def _apply(schedules: dict[str, dict[str, Any]]) -> None:
+        record = schedules.get(batch_id)
+        if not isinstance(record, dict):
+            raise ValueError(f"batch {batch_id} has no schedule to update")
+        if str(record.get("status") or "") != "scheduled":
+            raise ValueError(
+                f"batch {batch_id} schedule is no longer scheduled "
+                f"({record.get('status') or 'unknown'})",
+            )
+        record["cancel_at"] = epoch
+        record["updated_at"] = time.time()
+        updated.update(record)
+
+    _mutate_schedules(store_dir, _apply)
+    return updated
+
+
+def remove_batch_schedule(store_dir: str | Path, batch_id: str) -> bool:
+    """Drop one batch's schedule; True when a record was removed.
+
+    Removing while the batch runs simply lets it run on. A ``cancelling``
+    record refuses: its cancel has already been requested, and dropping the
+    record now would strand the automatic harvest behind it.
+    """
+    removed = False
+
+    def _drop(schedules: dict[str, dict[str, Any]]) -> None:
+        nonlocal removed
+        record = schedules.get(batch_id)
+        if not isinstance(record, dict):
+            return
+        if str(record.get("status") or "") not in {"scheduled", "done", "failed"}:
+            raise ValueError(
+                f"batch {batch_id} is already cancelling; the schedule "
+                "cannot be removed",
+            )
+        del schedules[batch_id]
+        removed = True
+
+    _mutate_schedules(store_dir, _drop)
+    return removed
 
 
 def _config_from_dict(raw: dict[str, Any]) -> SupervisorConfig:
@@ -291,14 +381,19 @@ def _maybe_harvest(
         )
         return [f"failed {batch_id}: batch has no jobs"]
 
-    batch_dir: Path | None = None
+    parallel = record.get("harvest_parallel") or 1
+    enqueued: list[str] = []
+    dirs: list[str] = []
     try:
-        batch_dir, config = _build_harvest_config(record, job_ids)
-        harvest_job_id = manager.enqueue_job(HARVEST_JOB_TYPE, config)
+        for group in split_for_parallel(tuple(job_ids), parallel):
+            batch_dir, config = _build_harvest_config(record, group)
+            dirs.append(str(batch_dir))
+            enqueued.append(manager.enqueue_job(HARVEST_JOB_TYPE, config))
     except Exception:
-        if batch_dir is not None:
+        # Drop the folders no harvester claimed, so a retry starts clean.
+        for stale in dirs[len(enqueued):]:
             try:
-                batch_dir.rmdir()
+                Path(stale).rmdir()
             except OSError:
                 pass
         raise
@@ -307,21 +402,21 @@ def _maybe_harvest(
         store_dir,
         batch_id,
         status="done",
-        harvest_job_id=harvest_job_id,
-        harvest_batch_dir=str(batch_dir),
+        harvest_job_ids=enqueued,
+        harvest_batch_dirs=dirs,
         harvest_enqueued_at=now,
         # The template carries a full config (and encrypted secrets); drop it
         # once consumed so the schedule file stays small.
         harvest_config={},
     )
     logger.info(
-        "scheduled batch %s harvested: %s for %d job(s) -> %s",
+        "scheduled batch %s harvested: %s job(s) over %d harvester(s) -> %s",
         batch_id,
-        harvest_job_id,
         len(job_ids),
-        batch_dir,
+        len(enqueued),
+        dirs,
     )
-    return [f"harvest {batch_id}: {harvest_job_id}"]
+    return [f"harvest {batch_id}: {', '.join(enqueued)}"]
 
 
 def process_due_batch_schedules(
@@ -374,6 +469,9 @@ __all__ = [
     "load_batch_schedules",
     "parse_cancel_at",
     "process_due_batch_schedules",
+    "remove_batch_schedule",
     "schedule_batch_cancel",
     "schedule_path",
+    "update_batch_cancel",
+    "validate_cancel_at",
 ]

@@ -297,7 +297,7 @@ def test_parallel_launch_enqueues_one_harvester_per_group(tmp_path, monkeypatch)
     selected = ("run_a", "run_b", "run_c", "run_d", "run_e")
     job_ids, batches, error = page.HarvesterPanel._enqueue_batch(
         SimpleNamespace(manager=SimpleNamespace(enqueue_job=enqueue_job)),
-        page._split_for_parallel(selected, 2),
+        hv.split_for_parallel(selected, 2),
         str(tmp_path),
         "focus",
     )
@@ -313,10 +313,10 @@ def test_parallel_launch_enqueues_one_harvester_per_group(tmp_path, monkeypatch)
         assert Path(config.harvest_dir) == batch == Path(config.workspace)
         assert batch.is_dir()
     # More harvesters than runs is capped: an empty group cannot be harvested.
-    assert page._split_for_parallel(("run_a", "run_b"), 9) == [
+    assert hv.split_for_parallel(("run_a", "run_b"), 9) == [
         ("run_a",), ("run_b",),
     ]
-    assert page._split_for_parallel(("run_a", "run_b"), 1) == [("run_a", "run_b")]
+    assert hv.split_for_parallel(("run_a", "run_b"), 1) == [("run_a", "run_b")]
 
 
 def test_harvest_launch_uses_page_engine_model_not_wizard(tmp_path, monkeypatch):
