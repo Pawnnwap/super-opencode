@@ -10,15 +10,14 @@ from __future__ import annotations
 from services.config import thinking_levels as tl
 from services.webui.pages import wizard
 from model_ids import configured_model_ids
-from services.config import thinking_levels as tl
-from services.webui.pages import wizard
 from services.webui.state import app_state
 
 # Sample ids come from this machine's settings (checks/model_ids.py), so a
 # local model swap never edits this file; the fallback keeps the suite
-# hermetic on machines without configured models.
+# hermetic on machines without configured models. Catalog slugs are bare even
+# when the configured id carries a provider prefix ("vendor/model").
 MODEL_ID = configured_model_ids()[0]
-MODEL_SLUG = MODEL_ID.lower()
+MODEL_SLUG = MODEL_ID.rsplit("/", 1)[-1].lower()
 
 # -- pure parsers ----------------------------------------------------------- #
 
