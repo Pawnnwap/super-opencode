@@ -630,6 +630,10 @@ a.sop-step:not(.sop-step--current):hover { background: var(--sop-surface-2); }
 .sop-jobcard__harvest, .sop-listrow__harvest { color: var(--sop-text-3); }
 .sop-jobcard:hover .sop-jobcard__harvest,
 .sop-listrow:hover .sop-listrow__harvest { color: var(--sop-text-2); }
+/* Icon-only buttons on cards keep the icon's own footprint: no horizontal
+   padding, no wide touch target (the calendar toggle sits flush left). */
+.sop-jobcard .q-btn.sop-iconbtn { padding: 0 4px; min-height: 0; min-width: 0; }
+.sop-jobcard .q-btn.sop-iconbtn .q-icon { font-size: 17px; }
 /* Actions stay at full opacity: "View" is the only way into a task, and a
    hover-gated entrance is invisible to touch and keyboard users. Secondary
    actions carry their own colour (folder = neutral, delete = red) instead of

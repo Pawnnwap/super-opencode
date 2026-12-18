@@ -19,6 +19,7 @@ from services.jobs.harvest import (
     match_query,
     scan_harvest_dirs,
     search_text,
+    split_for_parallel,
 )
 from services.webui import i18n, icons, theme
 from services.webui.components.board import JobBoard
@@ -55,25 +56,6 @@ def _filter_states(key: str) -> frozenset[str]:
     if key == "terminal":
         return HARVESTABLE_STATES
     return frozenset({key})
-
-
-def _split_for_parallel(
-    job_ids: tuple[str, ...], workers: int,
-) -> list[tuple[str, ...]]:
-    """Deal the selected runs round-robin over *workers* harvesters.
-
-    Each group becomes its own harvest job, so the groups must be disjoint
-    and cover the whole selection; round-robin keeps the harvesters evenly
-    loaded whatever the selection size, and the page's newest-first order
-    survives inside each group. Asking for more harvesters than runs is
-    capped: a harvester with nothing to do would only fail with "no selected
-    runs".
-    """
-    count = max(1, min(int(workers or 1), len(job_ids)))
-    groups: list[list[str]] = [[] for _ in range(count)]
-    for index, job_id in enumerate(job_ids):
-        groups[index % count].append(job_id)
-    return [tuple(group) for group in groups]
 
 
 def _load_runs_and_problems(manager) -> tuple[list[dict], list[str]]:
@@ -375,8 +357,20 @@ class HarvesterPanel:
             ).classes("w-full mono").props("autogrow").style("min-height: 5rem")
             self.prompt_caption.set_text(_prompt_caption())
             with ui.row().classes("items-center gap-3"):
+                def _persist_parallel(_e) -> None:
+                    # Persisted like the other harvest settings: a scheduled
+                    # batch cancel snapshots this number at launch.
+                    app_state["harvest_parallel"] = int(
+                        self.parallel_input.value or 1,
+                    )
+                    app_state.schedule_save()
+
                 self.parallel_input = ui.number(
-                    i18n.t("Parallel harvesters"), value=1, min=1, max=16,
+                    i18n.t("Parallel harvesters"),
+                    value=int(app_state.get("harvest_parallel") or 1),
+                    min=1,
+                    max=16,
+                    on_change=_persist_parallel,
                 ).classes("w-40").tooltip(
                     i18n.t(
                         "n > 1 deals the selected runs evenly over n harvesters, "
@@ -732,7 +726,7 @@ class HarvesterPanel:
         prompt = (
             str(self.prompt_input.value or "").strip() or DEFAULT_HARVEST_PROMPT
         )
-        groups = _split_for_parallel(
+        groups = split_for_parallel(
             job_ids, int(float(self.parallel_input.value or 1)),
         )
 

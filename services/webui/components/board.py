@@ -20,6 +20,7 @@ from services.jobs.job_states import (
     TERMINAL_JOB_STATES,
 )
 from services.webui import i18n, icons, theme
+from services.webui.components.busy import busy_buttons
 from services.webui.components.kit import (
     harvested_mark,
     open_folder_button,
@@ -28,6 +29,7 @@ from services.webui.components.kit import (
 from services.webui.layout import format_status_pill
 from services.webui.log_format import workspace_name, workspace_path
 from services.webui.ui_state import state_expansion, stored_expansion
+from supervisor.security.redaction import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,21 @@ def may_pause_autorefresh(
     incomplete scan froze the board silently (2026-11-02).
     """
     return bool(auto_refresh) and not active and not scan_incomplete
+
+
+def _fmt_cancel_at(schedule: dict, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """Local timestamp of a schedule's cancel time, '' when unreadable.
+
+    The record is a JSON file an external editor can break; a bad value must
+    not take the whole board rebuild down while it is being displayed.
+    """
+    try:
+        return time.strftime(
+            fmt,
+            time.localtime(float(schedule.get("cancel_at") or 0)),
+        )
+    except (TypeError, ValueError, OSError):
+        return ""
 
 
 def _fmt_when(status: dict) -> str:
@@ -132,6 +149,12 @@ class JobBoard:
         self._harvest_problems: list[str] = []
         self._harvest_problem_signature: tuple[str, ...] = ()
         self._batch_schedules = {}
+        # batch ids whose inline schedule editor the operator has open. Part
+        # of the card signature so a board rebuild cannot swallow typed text.
+        self._open_editors: set[str] = set()
+        # Text typed into an open editor. A tick that changes a member's state
+        # still rebuilds the whole column, so the draft is what survives it.
+        self._editor_draft: dict[str, str] = {}
 
         self._build_filters()
         self._empty_signature = None
@@ -520,6 +543,10 @@ class JobBoard:
             self._collected.get(job["id"], ""),
             (schedule or {}).get("status", ""),
             (schedule or {}).get("cancel_at", 0),
+            # The open editor is card content: toggling it must rebuild. The
+            # draft map, not this flag, is what keeps typed text across the
+            # rebuilds that member state changes force.
+            batch_id in getattr(self, "_open_editors", frozenset()),
         )
 
     def _render_active(self, active: list[dict]) -> None:
@@ -677,31 +704,79 @@ class JobBoard:
                     i18n.t("Cancel batch"),
                     on_click=lambda b=batch_id: self._cancel_batch(b),
                 ).props("flat dense color=red")
+            # Scheduled cancel lives entirely in this card: a status line with
+            # an add/edit toggle, and one inline editor row that appears inside
+            # the card (never a dialog - the 1.5 s board rebuild would own it).
             schedule = self._batch_schedules.get(batch_id) or {}
             schedule_status = str(schedule.get("status") or "")
-            if schedule_status in {"scheduled", "cancelling"}:
+            # A record the worker has already started cancelling has no time
+            # left to edit; hide the editor even if the operator had it open.
+            editing = (
+                batch_id in getattr(self, "_open_editors", frozenset())
+                and schedule_status != "cancelling"
+            )
+            if schedule_status == "scheduled":
+                with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
+                    # The calendar icon IS the control: one click on it opens
+                    # (or closes) the inline editor.
+                    theme.icon_button(
+                        icons.SCHEDULED_CANCEL,
+                        i18n.t("Schedule cancel"),
+                        on_click=lambda b=batch_id: self._toggle_editor(b),
+                    ).classes("sop-iconbtn")
+                    stamp = _fmt_cancel_at(schedule) or "?"
+                    ui.label(
+                        i18n.tr("Scheduled cancel: {time}", time=stamp),
+                    ).classes("sop-jobcard__meta mono").tooltip(
+                        i18n.t(
+                            "After cancellation the whole batch is harvested "
+                            "automatically."
+                        ),
+                    )
+            elif schedule_status == "cancelling":
                 with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
                     ui.icon(icons.SCHEDULED_CANCEL).classes("sop-icon-accent")
+                    ui.label(i18n.t("Cancelling batch…")).classes(
+                        "sop-jobcard__meta",
+                    )
+            else:
+                # No schedule yet: the same icon opens the editor to add one.
+                theme.icon_button(
+                    icons.SCHEDULED_CANCEL,
+                    i18n.t("Schedule cancel"),
+                    on_click=lambda b=batch_id: self._toggle_editor(b),
+                ).classes("sop-iconbtn")
+            if editing:
+                with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
+                    scheduled_value = (
+                        _fmt_cancel_at(schedule, "%Y/%m/%d %H:%M")
+                        if schedule_status == "scheduled"
+                        else ""
+                    )
+                    draft = getattr(self, "_editor_draft", {}).get(batch_id)
+                    time_input = ui.input(
+                        placeholder="yyyy/mm/dd hh:mm",
+                        # The draft wins after a rebuild: a tick that changed
+                        # a member's state must not erase what was typed.
+                        value=draft if draft is not None else scheduled_value,
+                        on_change=lambda e, b=batch_id: self._remember_draft(b, e),
+                    ).classes("w-40 mono").props("dense")
+                    apply_button = ui.button(
+                        i18n.t("Apply"),
+                        on_click=lambda: self._apply_inline(
+                            time_input, apply_button, batch_id,
+                        ),
+                    ).props("color=primary dense size=sm")
                     if schedule_status == "scheduled":
-                        try:
-                            stamp = time.strftime(
-                                "%Y-%m-%d %H:%M",
-                                time.localtime(float(schedule.get("cancel_at") or 0)),
-                            )
-                        except (TypeError, ValueError, OSError):
-                            stamp = "?"
-                        ui.label(
-                            i18n.tr("Scheduled cancel: {time}", time=stamp),
-                        ).classes("sop-jobcard__meta mono").tooltip(
-                            i18n.t(
-                                "After cancellation the whole batch is harvested "
-                                "automatically."
-                            ),
-                        )
-                    else:
-                        ui.label(i18n.t("Cancelling batch…")).classes(
-                            "sop-jobcard__meta",
-                        )
+                        ui.button(
+                            i18n.t("Remove"),
+                            on_click=lambda: self._remove_inline(batch_id),
+                        ).props("flat dense color=red size=sm")
+                    ui.space()
+                    ui.button(
+                        i18n.t("Close"),
+                        on_click=lambda b=batch_id: self._toggle_editor(b),
+                    ).props("flat dense size=sm")
             with ui.row().classes("w-full gap-1 flex-wrap"):
                 for member in sorted(
                     members,
@@ -725,6 +800,118 @@ class JobBoard:
                 id=batch_id,
             ),
         )
+
+    def _remember_draft(self, batch_id: str, event) -> None:
+        """Keep an open editor's text across a board rebuild."""
+        self._editor_draft[batch_id] = str(event.value or "")
+
+    async def _toggle_editor(self, batch_id: str) -> None:
+        """Open/close a batch card's inline schedule editor.
+
+        The open flag is part of the card signature, so this rebuilds the
+        active column once. While the editor is open, ``_editor_draft`` keeps
+        whatever was typed, so a tick that changes a member's state cannot
+        swallow it.
+        """
+        if batch_id in self._open_editors:
+            self._open_editors.discard(batch_id)
+        else:
+            self._open_editors.add(batch_id)
+        # A fresh open starts from the saved schedule, not a stale draft.
+        self._editor_draft.pop(batch_id, None)
+        await self.refresh()
+
+    async def _apply_inline(
+        self,
+        time_input,
+        apply_button,
+        batch_id: str,
+    ) -> None:
+        """Validate the inline editor's time, then add or move the schedule."""
+        from services.jobs.batch_schedule import (
+            schedule_batch_cancel,
+            update_batch_cancel,
+            validate_cancel_at,
+        )
+
+        store_dir = self.job_manager.store.store_dir
+        raw = str(time_input.value or "").strip()
+        async with busy_buttons(apply_button):
+            try:
+                cancel_at = validate_cancel_at(raw)
+            except ValueError:
+                ui.notify(
+                    i18n.tr("Invalid scheduled cancel time: {value}", value=raw),
+                    type="negative",
+                )
+                return
+            try:
+                # Read the record fresh: the board's snapshot can be 1.5 s old,
+                # and the worker may have begun the cancel since it was taken.
+                record = load_batch_schedules(store_dir).get(batch_id) or {}
+                status = str(record.get("status") or "")
+                if status == "cancelling":
+                    # Overwriting this record would discard the cancel already
+                    # in flight and strand the automatic harvest behind it.
+                    raise ValueError(
+                        f"batch {batch_id} is already cancelling; the "
+                        "schedule cannot be changed",
+                    )
+                if status == "scheduled":
+                    updated = update_batch_cancel(store_dir, batch_id, cancel_at)
+                    ui.notify(
+                        i18n.tr(
+                            "Scheduled cancel moved to {time}",
+                            time=_fmt_cancel_at(updated),
+                        ),
+                    )
+                else:
+                    # The new schedule carries the Harvester page's snapshot
+                    # (prompt/location/parallel), exactly as a launch does.
+                    from services.webui.pages.harvest import harvest_config_template
+                    from services.webui.state import app_state
+
+                    schedule_batch_cancel(
+                        store_dir,
+                        batch_id,
+                        cancel_at,
+                        harvest_config_template(),
+                        harvest_parallel=int(
+                            app_state.get("harvest_parallel") or 1,
+                        ),
+                    )
+                    ui.notify(
+                        i18n.tr(
+                            "Scheduled cancel set for {time}",
+                            time=time.strftime(
+                                "%Y-%m-%d %H:%M",
+                                time.localtime(cancel_at),
+                            ),
+                        ),
+                    )
+            except Exception as exc:  # noqa: BLE001 - a dead Apply button is worse
+                ui.notify(
+                    redact_text(f"{type(exc).__name__}: {exc}"),
+                    type="negative",
+                )
+                return
+        self._open_editors.discard(batch_id)
+        self._editor_draft.pop(batch_id, None)
+        await self.refresh()
+
+    async def _remove_inline(self, batch_id: str) -> None:
+        from services.jobs.batch_schedule import remove_batch_schedule
+
+        store_dir = self.job_manager.store.store_dir
+        try:
+            remove_batch_schedule(store_dir, batch_id)
+        except Exception as exc:  # noqa: BLE001 - surface it, never a dead button
+            ui.notify(redact_text(f"{type(exc).__name__}: {exc}"), type="negative")
+            return
+        self._open_editors.discard(batch_id)
+        self._editor_draft.pop(batch_id, None)
+        ui.notify(i18n.t("Scheduled cancel removed"))
+        await self.refresh()
 
     def _render_card(self, job: dict) -> None:
         """Three lines: identity, workspace reveal, actions."""

@@ -211,6 +211,7 @@ def _render_launch_form(
                 enable_supervisor_skills=skills,
                 cancel_at=cancel_at,
                 harvest_config=harvest_config,
+                harvest_parallel=int(app_state.get("harvest_parallel") or 1),
             )
             return job_ids
 
@@ -219,10 +220,10 @@ def _render_launch_form(
             cancel_at: float | None = None
             raw_cancel = str(scheduled_cancel.value or "").strip()
             if raw_cancel:
-                from services.jobs.batch_schedule import parse_cancel_at
+                from services.jobs.batch_schedule import validate_cancel_at
 
                 try:
-                    cancel_at = parse_cancel_at(raw_cancel)
+                    cancel_at = validate_cancel_at(raw_cancel)
                 except ValueError:
                     ui.notify(
                         i18n.tr(
@@ -230,12 +231,6 @@ def _render_launch_form(
                             value=raw_cancel,
                         ),
                         type="negative",
-                    )
-                    return
-                if cancel_at is None or cancel_at <= time.time():
-                    ui.notify(
-                        i18n.t("Scheduled cancel time must be in the future."),
-                        type="warning",
                     )
                     return
                 if count <= 1:
