@@ -15,7 +15,8 @@ source.
 from __future__ import annotations
 
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 # A live job whose heartbeat is older than this reads as stalled. Matches the
 # how-now sweep's "no new activity for over 15 minutes" WATCH rule.

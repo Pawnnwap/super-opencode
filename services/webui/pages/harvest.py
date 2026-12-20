@@ -462,14 +462,13 @@ class HarvesterPanel:
         self.codex_config.clear()
         if _harvest_engine() != "codex":
             return
-        with self.codex_config:
-            with ui.row().classes("sop-row"):
-                self._codex_input(
-                    "codex_base_url", "Codex base URL (responses API)",
-                )
-                self._codex_input(
-                    "codex_api_key", "Codex API key", password=True,
-                )
+        with self.codex_config, ui.row().classes("sop-row"):
+            self._codex_input(
+                "codex_base_url", "Codex base URL (responses API)",
+            )
+            self._codex_input(
+                "codex_api_key", "Codex API key", password=True,
+            )
 
     def _schedule_model_autofetch(self) -> None:
         """Warm the model droplist once per page view, like the wizard."""

@@ -7,9 +7,10 @@ and the wizard-side fallbacks.
 
 from __future__ import annotations
 
+from model_ids import configured_model_ids
+
 from services.config import thinking_levels as tl
 from services.webui.pages import wizard
-from model_ids import configured_model_ids
 from services.webui.state import app_state
 
 # Sample ids come from this machine's settings (checks/model_ids.py), so a

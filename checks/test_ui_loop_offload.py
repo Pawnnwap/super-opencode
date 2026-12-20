@@ -165,8 +165,7 @@ def test_page_hands_off_to_connected_before_slow_setup(monkeypatch):
     import importlib
     import sys
 
-    import nicegui.core as core
-    from nicegui import ui
+    from nicegui import core, ui
     from nicegui.testing.user_simulation import user_simulation
 
     from services.webui import i18n, layout

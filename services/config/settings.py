@@ -140,7 +140,7 @@ def load_settings() -> dict:
         return decrypt_secrets(
             json.loads(_SETTINGS_FILE.read_text(encoding="utf-8-sig"))
         )
-    except Exception as exc:  # noqa: BLE001, S110 - corrupt settings fall back to defaults
+    except Exception as exc:  # noqa: BLE001 - corrupt settings fall back to defaults
         # Loud, not silent: a quiet fallback plus any later flush is exactly
         # a settings reset, and this runs before logging is configured, so
         # print to stderr like the app.py forensics lines.

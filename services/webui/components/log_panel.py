@@ -245,9 +245,11 @@ class LogPanel:
                     ts=ts,
                 ),
             ).classes("text-xs sop-hint")
-            with ui.scroll_area().classes("w-full flex-grow"):
-                with ui.column().classes("sop-markdown w-full"):
-                    ui.markdown(body)
+            with (
+                ui.scroll_area().classes("w-full flex-grow"),
+                ui.column().classes("sop-markdown w-full"),
+            ):
+                ui.markdown(body)
             ui.button(i18n.t("Close"), on_click=dialog.close).props("flat")
         dialog.open()
 

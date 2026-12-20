@@ -354,7 +354,7 @@ def test_harvest_launch_uses_page_engine_model_not_wizard(tmp_path, monkeypatch)
     }.items():
         monkeypatch.setitem(app_state.values, key, value)
 
-    job_ids, batches, error = page.HarvesterPanel._enqueue_batch(
+    _job_ids, _batches, error = page.HarvesterPanel._enqueue_batch(
         SimpleNamespace(manager=SimpleNamespace(enqueue_job=enqueue_job)),
         [("run_a",)],
         str(tmp_path),

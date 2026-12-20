@@ -22,14 +22,12 @@ import time
 
 import pytest
 
-from services.jobs import hownow
+from services.jobs import hownow, liveness
 from services.jobs import job_manager as jm
-from services.jobs import liveness
 from services.jobs.state_store import JobStateStore
 from supervisor.runners import stream_driver
 from supervisor.runners.codex_support.stream import classify_line
 from supervisor.utils.config import SupervisorConfig
-
 
 # ------------------------------------------------------------- job worker -- #
 
@@ -106,7 +104,7 @@ class _FakeProc:
         self.stderr = None
         self.returncode = 0
 
-    def wait(self, timeout=None):  # noqa: ARG002 - the driver reaps by signature
+    def wait(self, timeout=None):  # the driver reaps by signature
         return 0
 
 
@@ -120,8 +118,7 @@ def _consume(lines, monkeypatch, heartbeat_seconds: float) -> list[dict]:
         classify_line=classify_line,
         timeout=30,
     )
-    for event in stream:
-        events.append(event)
+    events.extend(stream)
     return events
 
 

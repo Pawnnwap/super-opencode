@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from model_ids import MODEL_KEYS, configured_model_ids
+
 from services.config.settings import DEFAULTS
 from supervisor.utils.config import SupervisorConfig
 

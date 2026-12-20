@@ -306,10 +306,11 @@ def test_update_and_remove_refuse_non_editable_records(tmp_path):
     _save_run(store, "run_a", "RUNNING", index=1)
     now = time.time()
 
-    # A batch that never had a schedule cannot be "updated".
+    # A batch that never had a schedule cannot be "updated"; that is a
+    # caller bug (TypeError), unlike the editable-state guard (ValueError).
     try:
         update_batch_cancel(store.store_dir, "study_x", now + 60)
-    except ValueError:
+    except TypeError:
         pass
     else:
         raise AssertionError("update without a schedule must raise")

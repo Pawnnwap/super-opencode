@@ -200,11 +200,11 @@ def update_batch_cancel(
     batch_id: str,
     cancel_at: float,
 ) -> dict[str, Any]:
-    """Move the cancel time of a still-scheduled batch; raises ValueError.
+    """Move the cancel time of a still-scheduled batch.
 
-    Only a ``scheduled`` record is editable: once the worker has begun the
-    cancel (``cancelling``) or the schedule reached a final state, the time
-    has no meaning anymore.
+    A batch without a stored schedule is a caller bug (the board checks the
+    status first), so that path raises TypeError; ValueError is reserved for
+    records whose schedule left the editable ``scheduled`` state.
     """
     epoch = float(cancel_at)
     updated: dict[str, Any] = {}
@@ -212,7 +212,7 @@ def update_batch_cancel(
     def _apply(schedules: dict[str, dict[str, Any]]) -> None:
         record = schedules.get(batch_id)
         if not isinstance(record, dict):
-            raise ValueError(f"batch {batch_id} has no schedule to update")
+            raise TypeError(f"batch {batch_id} has no schedule to update")
         if str(record.get("status") or "") != "scheduled":
             raise ValueError(
                 f"batch {batch_id} schedule is no longer scheduled "
@@ -450,7 +450,7 @@ def process_due_batch_schedules(
                 logger.warning(
                     "batch schedule %s has unknown status %r", batch_id, status,
                 )
-        except Exception as exc:  # noqa: BLE001 - one bad schedule must not stop the poll
+        except Exception as exc:  # one bad schedule must not stop the poll
             logger.exception("batch schedule %s failed", batch_id)
             _patch_schedule(
                 store_dir,
