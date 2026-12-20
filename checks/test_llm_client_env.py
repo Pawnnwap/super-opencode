@@ -41,12 +41,12 @@ def test_client_builds_with_bracketed_ipv6_no_proxy(monkeypatch):
 def test_client_builds_with_a_timeout_override(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
 
-    import httpx
+    import httpx2
 
     from supervisor.utils.llm_stream import make_stream_client
 
     client = make_stream_client(
-        api_key="x", base_url="https://example.com/v2", timeout=httpx.Timeout(5.0),
+        api_key="x", base_url="https://example.com/v2", timeout=httpx2.Timeout(5.0),
     )
 
     assert client is not None

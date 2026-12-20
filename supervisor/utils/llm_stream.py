@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2
 
 from supervisor.utils.text_utils import normalize_model_response
 
@@ -42,7 +42,7 @@ _TEMPERATURE_FREE_PREFIXES = ("o1", "o3")
 # Per-chunk network timeouts. A stream of any length stays alive as long as
 # *some* bytes arrive inside this window; a dropped connection fails here
 # instead of blocking a UI thread-pool worker for ten minutes.
-STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=180.0, write=180.0, pool=180.0)
+STREAM_TIMEOUT = httpx2.Timeout(connect=10.0, read=180.0, write=180.0, pool=180.0)
 
 # One retry only: the original failure mode was the SDK compounding a
 # slow-generation timeout into three consecutive 10-minute attempts.
@@ -76,7 +76,7 @@ def make_stream_client(
     api_key: str | None = None,
     base_url: str | None = None,
     *,
-    timeout: httpx.Timeout | None = None,
+    timeout: httpx2.Timeout | None = None,
     max_retries: int | None = None,
 ):
     """Build an OpenAI client sized for streamed one-shot text calls."""

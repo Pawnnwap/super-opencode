@@ -127,11 +127,11 @@ class LLMSupervisor:
         #   fast (status errors like 502 arrive as quick HTTP responses
         #   and raise immediately in chat_with_retry; they never wait out
         #   the read budget).
-        import httpx
+        import httpx2
 
         self._client = OpenAI(
             **client_kwargs,
-            timeout=httpx.Timeout(connect=10.0, read=600.0, write=60.0, pool=600.0),
+            timeout=httpx2.Timeout(connect=10.0, read=600.0, write=60.0, pool=600.0),
             max_retries=0,
         )
         self._model = model
