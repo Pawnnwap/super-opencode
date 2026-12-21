@@ -255,10 +255,12 @@ need no token. API clients may send `Authorization: Bearer <token>` instead.
 valid token.
 
 The job worker watches its own source tree (`supervisor/`, `services/`). When
-the tree changes, live jobs keep the code they started with and the queue keeps
-filling up to `max_parallel_jobs`; the worker re-execs to load the new code at
-the first idle poll — so a deployed fix applies without a manual worker restart,
-and the concurrency cap stays the only limit on total parallelism.
+the tree changes, live jobs keep the code they started with. A newly stale
+worker may keep filling free slots for a short claim grace (60 s), then it stops
+claiming new jobs, lets the live jobs drain, and re-execs to load the new code
+(an idle worker restarts immediately) — so a deployed fix applies without a
+manual worker restart, while a continuously busy farm can never keep serving
+stale code indefinitely.
 
 ---
 

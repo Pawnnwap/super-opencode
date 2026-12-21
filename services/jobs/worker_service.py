@@ -26,7 +26,11 @@ from pathlib import Path
 
 from services.config.settings import sanitize_proxy_env
 from services.jobs.batch_schedule import process_due_batch_schedules
-from services.jobs.code_freshness import code_fingerprint, freshness_action
+from services.jobs.code_freshness import (
+    STALE_CLAIM_GRACE_SECONDS,
+    code_fingerprint,
+    freshness_action,
+)
 from services.jobs.file_lock import FileLock
 from services.jobs.job_manager import JobManager, claim_order
 from services.jobs.job_states import JOB_STORE_DIR, WORKER_SETTINGS_FILE
@@ -59,6 +63,9 @@ _WORKER_LOCK: FileLock | None = None
 # Content hashing ~1.3 MB is milliseconds; a deployment must not wait for a
 # natural worker restart (one stayed stale for 20 hours).
 _CODE_CHECK_SECONDS = 10.0
+# Busy worker may fill free slots this long on stale code, then stops claiming
+# and drains to re-exec (see code_freshness.freshness_action "drain").
+_STALE_CLAIM_GRACE_SECONDS = STALE_CLAIM_GRACE_SECONDS
 # Retention pruning walks and parses the whole store; the poll loop already
 # does that every second, so pruning runs on its own slower clock.
 _PRUNE_SECONDS = 60.0
@@ -440,6 +447,9 @@ def main() -> int:
     shutdown_deadline: float | None = None
     applied_settings: dict = dict(settings)
     stale_logged = False
+    stale_drain_logged = False
+    stale_since: float | None = None
+    freshness = "ok"
     last_code_check = time.time()
     last_prune = time.time()
     # Per-file (mtime_ns, size) parse cache for the poll scan. Summaries are
@@ -449,25 +459,46 @@ def main() -> int:
 
     def check_freshness() -> str:
         """Compare loaded code with disk; re-exec when idle if it changed."""
-        nonlocal stale_logged
+        nonlocal stale_logged, stale_drain_logged, stale_since, freshness
         current = code_fingerprint()
+        now = time.time()
+        if current == startup_fingerprint:
+            stale_logged = False
+            stale_drain_logged = False
+            stale_since = None
+            freshness = "ok"
+            return freshness
+        if stale_since is None:
+            stale_since = now
+        stale_seconds = max(0.0, now - stale_since)
         action = freshness_action(
             startup_fingerprint,
             current,
             manager.active_job_count(),
+            stale_seconds=stale_seconds,
+            claim_grace_seconds=_STALE_CLAIM_GRACE_SECONDS,
         )
-        if action == "ok":
-            stale_logged = False
-        elif not stale_logged:
+        freshness = action
+        if action == "stale" and not stale_logged:
             stale_logged = True
             logger.warning(
-                "supervisor code changed on disk (loaded %s, disk %s); %s",
+                "supervisor code changed on disk (loaded %s, disk %s); "
+                "live jobs keep their code and the queue keeps filling for "
+                "up to %.0fs before the worker drains to reload",
                 startup_fingerprint[:12],
                 current[:12],
-                "restarting the worker now (idle)"
-                if action == "restart"
-                else "live jobs keep their code, the queue keeps filling, "
-                "reloading at the next idle poll",
+                _STALE_CLAIM_GRACE_SECONDS,
+            )
+        elif action == "drain" and not stale_drain_logged:
+            stale_drain_logged = True
+            logger.warning(
+                "supervisor code changed on disk (loaded %s, disk %s); "
+                "stale for %.0fs - pausing new claims so %d live job(s) can "
+                "drain before the worker re-execs",
+                startup_fingerprint[:12],
+                current[:12],
+                stale_seconds,
+                manager.active_job_count(),
             )
         if action == "restart":
             logger.info(
@@ -553,15 +584,17 @@ def main() -> int:
                 state_cache.pop(dead, None)
 
             # Claim only into a FREE slot, oldest first (see _claim_pending).
-            # A stale code fingerprint does not gate this: the cap is the only
-            # limit on total parallelism, and the worker reloads at the next
-            # idle poll (see check_freshness).
+            # A freshly stale worker may keep filling slots for the short
+            # claim grace, then "drain" pauses claims so the live jobs finish
+            # and the process can re-exec instead of serving stale code
+            # forever (see freshness_action / check_freshness).
             if pending:
                 pulse.note("claim")
                 if now - last_code_check >= _CODE_CHECK_SECONDS:
                     last_code_check = now
                     check_freshness()
-                _claim_pending(manager, pending, claimed)
+                if freshness != "drain":
+                    _claim_pending(manager, pending, claimed)
             # Retention pruning walks the store again; it does not need the
             # poll cadence, and running it every second doubled the scan.
             if now - last_prune >= _PRUNE_SECONDS:

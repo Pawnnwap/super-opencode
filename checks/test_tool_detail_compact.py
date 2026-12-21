@@ -320,6 +320,45 @@ def test_offset_zero_is_part_of_the_identity():
     assert "limit=100" in marker, marker
 
 
+# A six-chunk scan of one driver file was flagged as "repeated the same tool
+# call" because the worker process had loaded a pre-fix marker builder.
+_CHUNK_SCAN_READS = (
+    (1, 230),
+    (680, 260),
+    (1000, 380),
+    (1500, 330),
+    (259, 240),
+    (554, 130),
+)
+
+
+def test_six_chunked_reads_of_one_file_are_distinct_and_not_a_loop():
+    markers = [
+        _opencode_tool_marker(
+            "read", {"path": _AB_WORKFLOW, "offset": off, "limit": lim},
+        )
+        for off, lim in _CHUNK_SCAN_READS
+    ]
+    assert len(set(markers)) == len(markers), markers
+    detector = LoopDetector()
+    assert [
+        detector.record_tool(marker) for marker in markers
+    ] == [None] * len(markers)
+
+
+def test_unknown_argument_names_stay_in_the_identity():
+    # A future/renamed paging argument must not fall out of the marker and
+    # collapse distinct reads back into one loop-detector key.
+    a = _opencode_tool_marker(
+        "read", {"path": _AB_WORKFLOW, "startLine": 1, "endLine": 50},
+    )
+    b = _opencode_tool_marker(
+        "read", {"path": _AB_WORKFLOW, "startLine": 51, "endLine": 100},
+    )
+    assert a != b, (a, b)
+    assert "startLine=1" in a and "startLine=51" in b
+
+
 def test_chunked_reads_stay_distinct_when_the_path_hits_the_cap():
     long_path = "D:\\" + "\\".join(f"segment{i}" for i in range(40)) + "\\big.py"
     a = _opencode_tool_marker("read", {"path": long_path, "offset": 1, "limit": 50})

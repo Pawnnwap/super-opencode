@@ -70,12 +70,33 @@ _TOOL_SECONDARY_KEYS = ("command", "path")
 
 _TOOL_DIGEST_CHARS = 8
 
+# A remaining argument longer than this is represented by its digest instead
+# of its text: identity stays exact without letting an unknown payload fill
+# the whole marker.
+_GENERIC_ARG_TEXT_CAP = 120
+
 
 def _arg_digest(value: str) -> str:
     """Short stable digest of one content-bearing call argument."""
     return hashlib.sha1(value.encode("utf-8", "replace")).hexdigest()[
         :_TOOL_DIGEST_CHARS
     ]
+
+
+def _arg_text(value) -> str:
+    """Stable compact text for a scalar/structured tool argument."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, bool) or value is None:
+        return json.dumps(value)
+    if isinstance(value, (int, float)):
+        return str(value)
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+    except (TypeError, ValueError):
+        return str(value).strip()
 
 
 @dataclass
@@ -140,41 +161,65 @@ def tool_marker_from(tool, inp) -> str:
     must yield different markers, while identical repeats still collapse.
 
     The primary detail stays the human-readable one (first key from
-    ``_TOOL_DETAIL_KEYS``); the distinguishing arguments are appended as
-    compact qualifiers (``offset=225 limit=200``, a command hidden behind a
-    description, the path a pattern searches, a content digest).
+    ``_TOOL_DETAIL_KEYS``); every other argument is appended as a compact
+    qualifier, in priority order: known secondary keys (``offset=225
+    limit=200``, a command behind a description, the searched path, a content
+    digest), then any remaining argument sorted by key. Generic tail coverage
+    matters because a hard-coded key list silently collapses distinct calls
+    again whenever a tool adds or renames a paging/range argument.
     """
     if not isinstance(tool, str) or not tool.strip():
         tool = "tool"
 
     parts: list[str] = []
     if isinstance(inp, dict):
+        used: set[str] = set()
         primary_key = ""
         for key in _TOOL_DETAIL_KEYS:
             val = inp.get(key)
             if isinstance(val, str) and val.strip():
                 parts.append(val.strip())
                 primary_key = key
+                used.add(key)
                 break
         pathish = primary_key in ("path", "filePath", "file_path")
         for key in _TOOL_SECONDARY_KEYS:
-            if key == primary_key or (key == "path" and pathish):
+            if key in used or key == primary_key or (key == "path" and pathish):
                 continue
             val = inp.get(key)
             if isinstance(val, str) and val.strip():
                 parts.append(f"{key}={val.strip()}")
+                used.add(key)
         for key in _TOOL_PAGING_KEYS:
+            if key in used:
+                continue
             val = inp.get(key)
             if val is None or isinstance(val, bool):
                 continue
             if isinstance(val, (int, float)):
                 parts.append(f"{key}={val}")
+                used.add(key)
             elif isinstance(val, str) and val.strip():
                 parts.append(f"{key}={val.strip()}")
+                used.add(key)
         for key in _TOOL_CONTENT_KEYS:
+            if key in used:
+                continue
             val = inp.get(key)
             if isinstance(val, str) and val:
                 parts.append(f"{key}#{_arg_digest(val)}")
+                used.add(key)
+        for key in sorted(inp):
+            if key in used or key == primary_key:
+                continue
+            val = inp.get(key)
+            text = _arg_text(val) if val is not None else ""
+            if not text:
+                continue
+            if len(text) > _GENERIC_ARG_TEXT_CAP:
+                parts.append(f"{key}#{_arg_digest(text)}")
+            else:
+                parts.append(f"{key}={text}")
 
     if parts:
         identity = compact_tool_detail(" ".join(parts), TOOL_DETAIL_LIMIT)
