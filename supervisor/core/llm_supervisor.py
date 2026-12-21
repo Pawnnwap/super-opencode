@@ -216,15 +216,16 @@ class LLMSupervisor:
         this endpoint actually honours — measured, not assumed (see
         supervisor.utils.thinking_probe).
         """
-        if self._mechanical_effort is None:
-            from supervisor.utils.thinking_probe import lowest_thinking_effort
+        from supervisor.utils.thinking_probe import (
+            lowest_thinking_effort,
+            thinking_body_for,
+        )
 
+        if self._mechanical_effort is None:
             self._mechanical_effort = lowest_thinking_effort(
                 self._client, self._model, self._base_url,
             )
-        if not self._mechanical_effort:
-            return None
-        return {"reasoning_effort": self._mechanical_effort}
+        return thinking_body_for(self._mechanical_effort)
 
     @staticmethod
     def _extract_token_limit_from_error(exc: Exception) -> int | None:

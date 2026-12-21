@@ -7,7 +7,7 @@ from supervisor.runners.pi_support.stream import classify_line
 from supervisor.runners.process_common import (
     ConfigErrorPolicy,
     EngineAttempt,
-    default_child_env,
+    guard_child_env,
     run_prompt_common,
 )
 
@@ -29,10 +29,8 @@ def run_prompt(
     """
 
     def _prepare(exe: str, model_for_cmd: str | None, use_shell: bool) -> EngineAttempt:
-        guard_env = dict(getattr(runner, "access_guard_env", None) or {})
-        env = {**default_child_env(), **guard_env} if guard_env else None
         return EngineAttempt(
-            env=env,
+            env=guard_child_env(runner),
             cmd=build_cmd(
                 exe=exe,
                 prompt=prompt,

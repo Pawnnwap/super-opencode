@@ -4,6 +4,7 @@ import datetime
 import logging
 
 from supervisor.core.llm_support.history_compaction import extract_output
+from supervisor.core.llm_support.models import _DONE_PHRASES
 from supervisor.monitoring.session_tracker import estimate_request_tokens
 from supervisor.security.redaction import redact_text
 from supervisor.utils.text_utils import head_tail_excerpt
@@ -41,17 +42,7 @@ def should_record_turn(supervisor, content: str, role: str = "user") -> bool:
         "now ",
         "next ",
     ]
-    final_indicators = [
-        "all targets met",
-        "all targets are met",
-        "targets achieved",
-        "task complete",
-        "task is complete",
-        "objectives met",
-        "protocol satisfied",
-        "feedback:",
-        "recommendation:",
-    ]
+    final_indicators = [*_DONE_PHRASES, "feedback:", "recommendation:"]
 
     is_intermediate = any(
         indicator in content_lower for indicator in intermediate_indicators

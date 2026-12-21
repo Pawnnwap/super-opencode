@@ -212,3 +212,50 @@ def test_check_feasibility_legacy_counts_still_supported():
     assert assessment.reachable is False
     assert assessment.known_ceiling == 8
     assert assessment.gates == ()
+
+
+def _bare_wizard():
+    import supervisor.protocols.feasibility_wizard as fw_module
+    from supervisor.protocols.feasibility_wizard import FeasibilityWizard
+
+    wizard = FeasibilityWizard.__new__(FeasibilityWizard)
+    wizard._client = None
+    wizard._model = "m"
+    wizard._base_url = ""
+    wizard._thinking_effort = "low"
+    return fw_module, wizard
+
+
+def test_draft_retries_plain_when_thinking_body_rejected(monkeypatch):
+    fw_module, wizard = _bare_wizard()
+    calls = []
+
+    def fake_stream(client, model, messages, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get("extra_body"):
+            raise RuntimeError("reasoning_effort is not supported")
+        return json.dumps({"gates": [{"name": "a", "status": "open"}]})
+
+    monkeypatch.setattr(fw_module, "stream_chat_text", fake_stream)
+    facts = wizard.draft("## TARGET\n1. a")
+
+    assert facts["gates"][0]["name"] == "a"
+    assert len(calls) == 2
+    assert calls[0]["extra_body"] == {"reasoning_effort": "low"}
+    assert calls[1].get("extra_body") is None
+
+
+def test_draft_reraises_cancel_without_fallback(monkeypatch):
+    from supervisor.utils.llm_stream import GenerationCancelled
+
+    fw_module, wizard = _bare_wizard()
+
+    def fake_stream(client, model, messages, **kwargs):
+        raise GenerationCancelled("cancelled")
+
+    monkeypatch.setattr(fw_module, "stream_chat_text", fake_stream)
+    try:
+        wizard.draft("## TARGET\n1. a")
+    except GenerationCancelled:
+        return
+    raise AssertionError("GenerationCancelled was swallowed")

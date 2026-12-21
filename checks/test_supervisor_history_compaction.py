@@ -290,3 +290,18 @@ def test_build_context_messages_merges_unpaired_same_role():
     roles = [m["role"] for m in messages]
     for prev, cur in itertools.pairwise(roles):
         assert prev != cur
+
+
+def test_should_record_turn_shares_done_phrases_with_models():
+    from supervisor.core.llm_support.history import should_record_turn
+    from supervisor.core.llm_support.models import _DONE_PHRASES
+
+    sup = _FakeSupervisor([])
+    sup._compact_intermediate_steps = True
+
+    # Every completion phrase in the shared vocabulary records a final turn,
+    # even when the same text contains an intermediate indicator.
+    for phrase in _DONE_PHRASES:
+        assert should_record_turn(sup, f"Step 1: {phrase}"), phrase
+    assert should_record_turn(sup, "feedback: looks good")
+    assert not should_record_turn(sup, "step 1: writing the module")

@@ -155,3 +155,15 @@ def test_helper_exposes_the_measured_level_as_extra_body():
     assert helper.thinking_body() == {"reasoning_effort": "low"}
     # Measured once, reused for every later call in the same helper.
     assert helper.thinking_body() == {"reasoning_effort": "low"}
+
+
+def test_thinking_body_helpers_cover_none_and_measured_levels():
+    _reset()
+    assert thinking_probe.thinking_body_for("") is None
+    assert thinking_probe.thinking_body_for("minimal") == {
+        "reasoning_effort": "minimal",
+    }
+    client = _Client(lambda effort: _Response(0 if effort == "minimal" else 25))
+    assert thinking_probe.lowest_thinking_body(client, "m", "http://x") == {
+        "reasoning_effort": "low",
+    }

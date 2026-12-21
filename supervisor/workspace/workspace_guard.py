@@ -247,7 +247,7 @@ class WorkspaceGuard:
     @property
     def protected_paths(self) -> set[str]:
         """Return the set of protected path names."""
-        return _PROTECTED_DIRS.copy()
+        return self.get_protected_dirs()
 
     def add_protected_file(self, path: str | Path) -> None:
         """Add a user-defined protected file path."""

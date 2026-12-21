@@ -158,6 +158,18 @@ def lowest_thinking_effort(client, model: str, base_url: str = "") -> str:
     return chosen
 
 
+def thinking_body_for(effort: str) -> dict | None:
+    """Request ``extra_body`` for a measured effort (None when none works)."""
+    return {"reasoning_effort": effort} if effort else None
+
+
+def lowest_thinking_body(
+    client, model: str, base_url: str = "",
+) -> dict | None:
+    """Measure once, then return the ``extra_body`` carrying that level."""
+    return thinking_body_for(lowest_thinking_effort(client, model, base_url))
+
+
 def clear_cache() -> None:
     """Drop measured levels (tests, or after the endpoint changes)."""
     with _lock:
@@ -168,5 +180,7 @@ __all__ = [
     "LADDER",
     "MAX_PROBE_ATTEMPTS",
     "clear_cache",
+    "lowest_thinking_body",
     "lowest_thinking_effort",
+    "thinking_body_for",
 ]

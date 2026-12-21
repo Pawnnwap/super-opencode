@@ -12,7 +12,6 @@ feasibility_gate.py itself stays fully deterministic.
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 from supervisor.core.task_state import TASK_STATE_FILENAME
@@ -20,13 +19,7 @@ from supervisor.protocols.feasibility_gate import (
     GATE_STATUSES,
     parse_llm_facts,
 )
-from supervisor.utils.llm_stream import (
-    GenerationCancelled,
-    StreamedLLMHelper,
-    stream_chat_text,
-)
-
-logger = logging.getLogger(__name__)
+from supervisor.utils.llm_stream import StreamedLLMHelper, stream_chat_text
 
 MAX_PROTOCOL_CHARS = 6000
 MAX_EVIDENCE_CHARS = 6000
@@ -115,36 +108,14 @@ class FeasibilityWizard(StreamedLLMHelper):
         # The level is measured against the real endpoint (see
         # StreamedLLMHelper.thinking_body). Endpoints that reject the parameter
         # fall back to one plain call.
-        body = self.thinking_body()
-        try:
-            raw = stream_chat_text(
-                self._client,
-                self._model,
-                messages,
-                temperature=0.0,
-                field_name="feasibility facts draft",
-                on_progress=on_progress,
-                stop_event=stop_event,
-                extra_body=body,
-            )
-        except (GenerationCancelled, TimeoutError):
-            raise
-        except Exception as exc:  # parameter rejection
-            if body is None:
-                raise
-            logger.info(
-                "Feasibility draft: reasoning suppression rejected (%s); "
-                "retrying without it", exc,
-            )
-            raw = stream_chat_text(
-                self._client,
-                self._model,
-                messages,
-                temperature=0.0,
-                field_name="feasibility facts draft",
-                on_progress=on_progress,
-                stop_event=stop_event,
-            )
+        raw = self.stream_with_thinking_fallback(
+            messages,
+            temperature=0.0,
+            field_name="feasibility facts draft",
+            on_progress=on_progress,
+            stop_event=stop_event,
+            stream_fn=stream_chat_text,
+        )
         return parse_llm_facts(raw)
 
 

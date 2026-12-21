@@ -29,6 +29,7 @@ from supervisor.security.engine_guards import (
     GUARD_MARKER,
     GuardInstallResult,
 )
+from supervisor.utils.text_utils import shorten_single_line
 
 
 @dataclass(frozen=True)
@@ -416,7 +417,7 @@ def _codex_hook_checks(
             DrillCheck(
                 "codex gate denies outside read",
                 '"deny"' in denied,
-                _short(denied),
+                shorten_single_line(denied, 120),
             )
         )
     allowed = _run_hook(snapshot, env, workspace, "cat src/drill.txt")
@@ -424,7 +425,7 @@ def _codex_hook_checks(
         DrillCheck(
             "codex gate allows cwd read",
             allowed.strip() == "",
-            _short(allowed) or "no decision",
+            shorten_single_line(allowed, 120) or "no decision",
         )
     )
     return checks
@@ -463,11 +464,6 @@ def _run_hook(
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"gate execution failed: {exc}"
     return proc.stdout.strip()
-
-
-def _short(text: str, limit: int = 120) -> str:
-    flat = " ".join(text.split())
-    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
 __all__ = [

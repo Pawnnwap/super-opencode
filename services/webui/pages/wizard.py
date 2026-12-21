@@ -1632,7 +1632,7 @@ def _suggest_ignore_patterns(
     stop_event=None,
 ) -> str:
     from supervisor.utils.llm_stream import make_stream_client, stream_chat_text
-    from supervisor.utils.thinking_probe import lowest_thinking_effort
+    from supervisor.utils.thinking_probe import lowest_thinking_body
 
     if on_progress is not None:
         on_progress(0, 0, 0)
@@ -1645,7 +1645,6 @@ def _suggest_ignore_patterns(
     )
     # Cheapest thinking level this endpoint actually honours (measured, not
     # assumed: providers differ in accepted names and a proxy may clamp).
-    effort = lowest_thinking_effort(client, model, base_url)
     return stream_chat_text(
         client,
         model,
@@ -1666,7 +1665,7 @@ def _suggest_ignore_patterns(
         field_name="generated ignore patterns response",
         on_progress=on_progress,
         stop_event=stop_event,
-        extra_body={"reasoning_effort": effort} if effort else None,
+        extra_body=lowest_thinking_body(client, model, base_url),
     )
 
 

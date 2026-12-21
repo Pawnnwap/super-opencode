@@ -220,7 +220,7 @@ class ProcessRegistry:
         """
         live: list[ProcRecord] = []
         stale: list[ProcRecord] = []
-        psutil = _psutil()
+        psutil = optional_psutil()
         for record in self.live_records():
             alive = False
             if psutil is not None:
@@ -248,7 +248,8 @@ def _opt_int(value) -> int | None:
         return None
 
 
-def _psutil():
+def optional_psutil():
+    """Import psutil lazily; ownership checks degrade gracefully without it."""
     try:
         import psutil
 
@@ -263,5 +264,6 @@ __all__ = [
     "ProcessRegistry",
     "ledger_dir",
     "ledger_path",
+    "optional_psutil",
     "refusal_log_path",
 ]

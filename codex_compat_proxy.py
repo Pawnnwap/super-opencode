@@ -72,6 +72,44 @@ _profiles: dict[str, dict] = {}
 _probing: set[str] = set()
 _stats = {"requests": 0, "rewrites": 0, "learned": 0, "errors": 0}
 _connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+_DROP_REQUEST_HEADERS = frozenset(
+    {"host", "content-length", "connection", "accept-encoding"},
+)
+_DROP_RESPONSE_HEADERS = frozenset(
+    {"transfer-encoding", "connection", "content-length", "content-encoding"},
+)
+
+
+def _forward_request_headers(headers) -> dict:
+    return {
+        key: value
+        for key, value in headers.items()
+        if key.lower() not in _DROP_REQUEST_HEADERS
+    }
+
+
+def _forward_response_headers(headers) -> list[tuple[str, str]]:
+    return [
+        (key, value)
+        for key, value in headers.items()
+        if key.lower() not in _DROP_RESPONSE_HEADERS
+    ]
+
+
+def _send_proxy_error(handler, exc, *, prefix: str = "proxy upstream error: ") -> None:
+    payload = json.dumps(
+        {"error": {"message": f"{prefix}{redact_text(str(exc))}"}},
+    ).encode()
+    handler._send(502, {"Content-Type": "application/json"}, payload)
+
+
+def _send_upstream_http_error(handler, exc, detail: bytes) -> None:
+    handler._send(
+        exc.code,
+        {"Content-Type": exc.headers.get("Content-Type", "application/json")},
+        detail,
+    )
 # NOTE: the flattened-name map is REQUEST-scoped (threaded server, several
 # models flatten concurrently) — a module-global map once let one model's
 # rewrite leak into another model's response-name restore.
@@ -158,12 +196,25 @@ def _validated_upstream() -> str:
     return UPSTREAM
 
 
-def _post_upstream(path: str, body: bytes, headers: dict, timeout: int = 120):
+def _open_upstream(
+    path: str,
+    headers: dict,
+    *,
+    data: bytes | None = None,
+    method: str = "GET",
+    timeout: int = 120,
+):
     req = urllib.request.Request(
-        _validated_upstream() + path, data=body, headers=headers, method="POST"
+        _validated_upstream() + path, data=data, headers=headers, method=method
     )
     # The upstream scheme and host are validated immediately above.
     return urllib.request.urlopen(req, timeout=timeout)  # nosec B310
+
+
+def _post_upstream(path: str, body: bytes, headers: dict, timeout: int = 120):
+    return _open_upstream(
+        path, headers, data=body, method="POST", timeout=timeout,
+    )
 
 
 def _try_shape(model: str, extra: dict, auth: str = "") -> tuple[int, str]:
@@ -480,14 +531,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, headers: dict, payload: bytes) -> None:
         self.send_response(status)
-        for k, v in headers.items():
-            if k.lower() in (
-                "transfer-encoding",
-                "connection",
-                "content-length",
-                "content-encoding",
-            ):
-                continue
+        for k, v in _forward_response_headers(headers):
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Connection", "close")
@@ -518,40 +562,21 @@ class Handler(BaseHTTPRequestHandler):
         self._relay_get()
 
     def _relay_get(self) -> None:
-        headers = {
-            k: v
-            for k, v in self.headers.items()
-            if k.lower()
-            not in ("host", "content-length", "connection", "accept-encoding")
-        }
+        headers = _forward_request_headers(self.headers)
         try:
-            req = urllib.request.Request(
-                _validated_upstream() + self.path, headers=headers, method="GET"
-            )
-            # The upstream scheme and host are validated immediately above.
-            resp = urllib.request.urlopen(req, timeout=60)  # nosec B310
+            resp = _open_upstream(self.path, headers, timeout=60)
         except urllib.error.HTTPError as exc:
             detail = exc.read(MAX_ERROR_BYTES)
             with _lock:
                 _stats["errors"] += 1
             _log(f"upstream {exc.code} GET {self.path}: {detail[:220]!r}")
-            self._send(
-                exc.code,
-                {"Content-Type": exc.headers.get("Content-Type", "application/json")},
-                detail,
-            )
+            _send_upstream_http_error(self, exc, detail)
             return
         except Exception as exc:  # noqa: BLE001
             with _lock:
                 _stats["errors"] += 1
             _log(f"upstream error GET {self.path}: {exc}")
-            self._send(
-                502,
-                {"Content-Type": "application/json"},
-                json.dumps(
-                    {"error": {"message": f"proxy upstream error: {exc}"}}
-                ).encode(),
-            )
+            _send_proxy_error(self, exc)
             return
         self._relay_response(resp)
 
@@ -587,12 +612,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         kind = "chat" if "chat/completions" in self.path else "responses"
-        headers_base = {
-            k: v
-            for k, v in self.headers.items()
-            if k.lower()
-            not in ("host", "content-length", "connection", "accept-encoding")
-        }
+        headers_base = _forward_request_headers(self.headers)
 
         def forward(body: bytes):
             headers = dict(headers_base)
@@ -643,27 +663,13 @@ class Handler(BaseHTTPRequestHandler):
                 with _lock:
                     _stats["errors"] += 1
                 _log(f"upstream {exc.code} {self.path} model={model}: {detail[:220]!r}")
-                self._send(
-                    exc.code,
-                    {
-                        "Content-Type": exc.headers.get(
-                            "Content-Type", "application/json"
-                        )
-                    },
-                    detail,
-                )
+                _send_upstream_http_error(self, exc, detail)
                 return
             except Exception as exc:  # noqa: BLE001
                 with _lock:
                     _stats["errors"] += 1
                 _log(f"upstream error {self.path}: {exc}")
-                self._send(
-                    502,
-                    {"Content-Type": "application/json"},
-                    json.dumps(
-                        {"error": {"message": f"proxy upstream error: {exc}"}}
-                    ).encode(),
-                )
+                _send_proxy_error(self, exc)
                 return
             self._relay_response(resp, name_map)
             return
@@ -672,13 +678,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             resp = forward(raw)
         except Exception as exc:  # noqa: BLE001
-            self._send(
-                502,
-                {"Content-Type": "application/json"},
-                json.dumps(
-                    {"error": {"message": redact_text(str(exc))}},
-                ).encode(),
-            )
+            _send_proxy_error(self, exc, prefix="")
             return
         self._relay_response(resp)
 
@@ -686,14 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = resp.headers.get("Content-Type", "")
         if "text/event-stream" in ctype:
             self.send_response(resp.status)
-            for k, v in resp.headers.items():
-                if k.lower() in (
-                    "transfer-encoding",
-                    "connection",
-                    "content-length",
-                    "content-encoding",
-                ):
-                    continue
+            for k, v in _forward_response_headers(resp.headers):
                 self.send_header(k, v)
             self.send_header("Connection", "close")
             self.end_headers()

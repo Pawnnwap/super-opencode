@@ -131,15 +131,59 @@ class StreamedLLMHelper:
         The rung is measured against the real endpoint because names differ
         per provider and a proxy may accept a name while clamping it to off.
         """
-        if self._thinking_effort is None:
-            from supervisor.utils.thinking_probe import lowest_thinking_effort
+        from supervisor.utils.thinking_probe import (
+            lowest_thinking_effort,
+            thinking_body_for,
+        )
 
+        if self._thinking_effort is None:
             self._thinking_effort = lowest_thinking_effort(
                 self._client, self._model, self._base_url,
             )
-        if not self._thinking_effort:
-            return None
-        return {"reasoning_effort": self._thinking_effort}
+        return thinking_body_for(self._thinking_effort)
+
+    def stream_with_thinking_fallback(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.3,
+        field_name: str = "streamed model response",
+        on_progress: ProgressFn | None = None,
+        stop_event: Any = None,
+        stream_fn: Callable[..., str] | None = None,
+    ) -> str:
+        """Stream with the measured effort body, retrying plain on rejection.
+
+        Cancellation and timeouts propagate; only an endpoint that rejects the
+        measured ``reasoning_effort`` gets one plain retry without it.
+        """
+        send = stream_fn or stream_chat_text
+        body = self.thinking_body()
+        kwargs = {
+            "temperature": temperature,
+            "field_name": field_name,
+            "on_progress": on_progress,
+            "stop_event": stop_event,
+        }
+        try:
+            return send(
+                self._client,
+                self._model,
+                messages,
+                extra_body=body,
+                **kwargs,
+            )
+        except (GenerationCancelled, TimeoutError):
+            raise
+        except Exception as exc:  # parameter rejection
+            if body is None:
+                raise
+            logger.info(
+                "%s: reasoning suppression rejected (%s); retrying without it",
+                field_name,
+                exc,
+            )
+            return send(self._client, self._model, messages, **kwargs)
 
 
 def _delta_fields(delta: Any) -> tuple[str, str]:

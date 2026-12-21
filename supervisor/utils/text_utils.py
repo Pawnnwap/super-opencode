@@ -22,6 +22,12 @@ def normalize_model_response(
     return strip_thinking_blocks(coerce_str(value, field_name)).strip()
 
 
+def shorten_single_line(text: str, limit: int = 100) -> str:
+    """Collapse whitespace and cap a one-line excerpt with an ellipsis."""
+    flat = " ".join((text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
 def head_tail_excerpt(
     text: str,
     max_chars: int,

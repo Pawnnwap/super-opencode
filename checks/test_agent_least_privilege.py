@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from supervisor.runners.process_common import default_child_env
+from supervisor.runners.process_common import default_child_env, guard_child_env
 from supervisor.runtime.process_base import OwnedProcess
 from supervisor.security.access_policy import AccessPolicy, build_policy
 
@@ -76,3 +76,16 @@ def test_explicit_child_environment_can_inject_required_credentials(
 
     assert env["SUPER_OPENCODE_CODEX_KEY"] == "required"
     assert "OPENAI_API_KEY" not in env
+
+
+def test_guard_child_env_merges_overrides_only_when_present(monkeypatch):
+    monkeypatch.setenv("PATH", "C:/Windows")
+    plain = SimpleNamespace()
+    assert guard_child_env(plain) is None
+
+    guarded = SimpleNamespace(access_guard_env={"SOP_ACCESS_POLICY": "x", "PATH": "y"})
+    env = guard_child_env(guarded)
+    assert env is not None
+    assert env["SOP_ACCESS_POLICY"] == "x"
+    assert env["PATH"] == "y"
+    assert env["NO_COLOR"] == "1"

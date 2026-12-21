@@ -49,7 +49,7 @@ def create_archiver(
     return WorkspaceArchiver(workspace, keep_last=keep_last)
 
 
-_ARCHIVE_DIR = ".archive"
+ARCHIVE_DIR = ".archive"
 # Both archiver backends and the read-only guard must agree on this filename:
 # a mismatch silently restarts snapshot numbering (or locks the counter file).
 ARCHIVE_COUNTER_NAME = ".archive_counter"
@@ -73,6 +73,34 @@ class ArchiveResult:
     archive_path: Path | None
     archived_files: list[str]
     message: str
+
+
+def read_archive_dirs(
+    archive_root: Path,
+    *,
+    exclude: tuple[str, ...] = (),
+) -> list[dict]:
+    """List legacy snapshot directories and merge their metadata files."""
+    archives: list[dict] = []
+    if not archive_root.is_dir():
+        return archives
+    skip = set(exclude)
+    for archive_dir in sorted(archive_root.iterdir()):
+        if not archive_dir.is_dir() or archive_dir.name.startswith("."):
+            continue
+        if archive_dir.name in skip:
+            continue
+        metadata_file = archive_dir / "archive_metadata.json"
+        metadata = {"name": archive_dir.name, "path": str(archive_dir)}
+        if metadata_file.exists():
+            try:
+                metadata.update(
+                    json.loads(metadata_file.read_text(encoding="utf-8")),
+                )
+            except (json.JSONDecodeError, OSError):
+                pass
+        archives.append(metadata)
+    return archives
 
 
 def load_archive_counter(archive_root: Path) -> int:
@@ -107,7 +135,7 @@ def save_archive_counter(archive_root: Path, value: int) -> None:
 class WorkspaceArchiver:
     def __init__(self, workspace: Path, keep_last: int = 5):
         self.workspace = workspace.resolve()
-        self.archive_root = self.workspace / _ARCHIVE_DIR
+        self.archive_root = self.workspace / ARCHIVE_DIR
         self.keep_last = keep_last
         self._archive_counter = load_archive_counter(self.archive_root)
 
@@ -294,24 +322,7 @@ class WorkspaceArchiver:
 
     def list_archives(self) -> list[dict]:
         """List all available archives with their metadata."""
-        archives = []
-        if not self.archive_root.exists():
-            return archives
-
-        for archive_dir in sorted(self.archive_root.iterdir()):
-            if not archive_dir.is_dir() or archive_dir.name.startswith("."):
-                continue
-            metadata_file = archive_dir / "archive_metadata.json"
-            metadata = {"name": archive_dir.name, "path": str(archive_dir)}
-            if metadata_file.exists():
-                try:
-                    metadata.update(
-                        json.loads(metadata_file.read_text(encoding="utf-8")),
-                    )
-                except (json.JSONDecodeError, OSError):
-                    pass
-            archives.append(metadata)
-        return archives
+        return read_archive_dirs(self.archive_root)
 
     def restore_archive(self, archive_path: Path) -> list[str]:
         """Restore files from an archive back to the workspace.

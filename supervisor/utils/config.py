@@ -1,10 +1,10 @@
 """supervisor/config.py — immutable run configuration."""
 
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from supervisor.security.secrets import protect_secrets
+from supervisor.security.secrets import decrypt_secrets, protect_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -226,3 +226,16 @@ class SupervisorConfig:
         data["access_whitelist"] = list(self.access_whitelist)
         data["harvest_job_ids"] = list(self.harvest_job_ids)
         return protect_secrets(data)
+
+    @classmethod
+    def from_state_dict(cls, state: dict) -> "SupervisorConfig":
+        """Rebuild a config from its serialized (secret-protected) dict."""
+        raw = decrypt_secrets(dict(state or {}))
+        names = {field.name for field in fields(cls)}
+        kwargs = {key: value for key, value in raw.items() if key in names}
+        kwargs["protocol_path"] = Path(str(kwargs.get("protocol_path") or ""))
+        kwargs["workspace"] = Path(str(kwargs.get("workspace") or ""))
+        kwargs["protected_files"] = tuple(kwargs.get("protected_files") or ())
+        kwargs["access_whitelist"] = tuple(kwargs.get("access_whitelist") or ())
+        kwargs["harvest_job_ids"] = tuple(kwargs.get("harvest_job_ids") or ())
+        return cls(**kwargs)

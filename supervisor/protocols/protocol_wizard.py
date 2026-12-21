@@ -21,7 +21,6 @@ from supervisor.protocols.protocol import (
 from supervisor.protocols.protocol_analyzer import ProtocolAnalysis, ProtocolAnalyzer
 from supervisor.protocols.target_audit import audit_target
 from supervisor.utils.llm_stream import (
-    GenerationCancelled,
     StreamedLLMHelper,
     stream_chat_text,
 )
@@ -144,36 +143,14 @@ class ProtocolWizard(StreamedLLMHelper):
             {"role": "system", "content": _wizard_system_prompt()},
             {"role": "user", "content": user_msg},
         ]
-        body = self.thinking_body()
-        try:
-            return stream_chat_text(
-                self._client,
-                self._model,
-                messages,
-                temperature=0.3,
-                field_name="protocol wizard response",
-                on_progress=on_progress,
-                stop_event=stop_event,
-                extra_body=body,
-            )
-        except (GenerationCancelled, TimeoutError):
-            raise
-        except Exception as exc:  # parameter rejection
-            if body is None:
-                raise
-            logger.info(
-                "Protocol wizard: reasoning_effort rejected (%s); retrying without it",
-                exc,
-            )
-            return stream_chat_text(
-                self._client,
-                self._model,
-                messages,
-                temperature=0.3,
-                field_name="protocol wizard response",
-                on_progress=on_progress,
-                stop_event=stop_event,
-            )
+        return self.stream_with_thinking_fallback(
+            messages,
+            temperature=0.3,
+            field_name="protocol wizard response",
+            on_progress=on_progress,
+            stop_event=stop_event,
+            stream_fn=stream_chat_text,
+        )
 
     def refine(
         self,

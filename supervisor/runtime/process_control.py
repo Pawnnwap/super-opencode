@@ -32,6 +32,7 @@ from supervisor.runtime.process_registry import (
     CREATE_TIME_TOLERANCE,
     ProcessRegistry,
     ProcRecord,
+    optional_psutil,
 )
 
 logger = logging.getLogger(__name__)
@@ -262,7 +263,7 @@ def _protected(pid: int) -> bool:
 
 def _is_direct_child(pid: int, expected_create_time: float | None) -> bool:
     """Kernel-provable: *pid* is this process's own child and not a reused pid."""
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return False
     try:
@@ -302,7 +303,7 @@ def terminate_pid(run_id: str, pid: int, *, reason: str = "") -> bool:
         raise KillRefused(
             f"refusing to kill pid {pid}: not owned by run {run_id!r}",
         )
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return False
     try:
@@ -362,7 +363,7 @@ def terminate_tree(
     # started is gone. A root that has already vanished is a completed kill,
     # not a failure — and it must not be re-verified, or the audit trail gets
     # a false "not owned" refusal for a process that simply exited.
-    if _psutil() is not None and _create_time(int(root_pid)) is None:
+    if optional_psutil() is not None and _create_time(int(root_pid)) is None:
         if key:
             ProcessRegistry(key).mark_exited(int(root_pid))
         logger.info("tree root %s already gone (%s)", root_pid, reason or "tree root")
@@ -390,7 +391,7 @@ def terminate_tree(
 
 def _kill_descendants(root_pid: int) -> int:
     """Kill the root's CURRENT descendant tree, verifying every identity."""
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return 0
     try:
@@ -478,7 +479,7 @@ def terminate_orphaned_run(
 
 
 def _kill_now(pid: int, expected_create_time: float) -> bool:
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return False
     try:
@@ -518,7 +519,7 @@ def _with_reason(verdict: str, context: str) -> str:
 
 
 def _create_time(pid: int) -> float | None:
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return None
     try:
@@ -533,7 +534,7 @@ def _gone(pid: int) -> bool:
     Without psutil nothing can be proven, so this stays False and callers keep
     their fail-closed behaviour.
     """
-    psutil = _psutil()
+    psutil = optional_psutil()
     if psutil is None:
         return False
     try:
@@ -544,15 +545,6 @@ def _gone(pid: int) -> bool:
 
 def _join(argv: list[str]) -> str:
     return " ".join(str(item) for item in argv)[:600]
-
-
-def _psutil():
-    try:
-        import psutil
-
-        return psutil
-    except Exception:  # noqa: BLE001 - optional at call time
-        return None
 
 
 __all__ = [

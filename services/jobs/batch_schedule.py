@@ -22,7 +22,6 @@ import os
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +35,6 @@ from services.jobs.harvest import (
 )
 from services.jobs.job_states import ACTIVE_JOB_STATES, TERMINAL_JOB_STATES
 from supervisor.security.redaction import redact_text
-from supervisor.security.secrets import decrypt_secrets
 from supervisor.utils.config import SupervisorConfig
 
 logger = logging.getLogger(__name__)
@@ -254,15 +252,7 @@ def remove_batch_schedule(store_dir: str | Path, batch_id: str) -> bool:
 
 def _config_from_dict(raw: dict[str, Any]) -> SupervisorConfig:
     """Rebuild a SupervisorConfig from its serialized (secret-protected) dict."""
-    data = decrypt_secrets(dict(raw))
-    names = {field.name for field in dataclass_fields(SupervisorConfig)}
-    kwargs = {key: value for key, value in data.items() if key in names}
-    kwargs["protocol_path"] = Path(str(kwargs.get("protocol_path") or ""))
-    kwargs["workspace"] = Path(str(kwargs.get("workspace") or ""))
-    kwargs["protected_files"] = tuple(kwargs.get("protected_files") or ())
-    kwargs["access_whitelist"] = tuple(kwargs.get("access_whitelist") or ())
-    kwargs["harvest_job_ids"] = tuple(kwargs.get("harvest_job_ids") or ())
-    return SupervisorConfig(**kwargs)
+    return SupervisorConfig.from_state_dict(raw)
 
 
 def _build_harvest_config(

@@ -105,6 +105,7 @@ def test_list_jobs_skips_store_control_files(tmp_path):
         "ports.json",
         "worker_settings.json",
         "ui_panels.json",
+        "probes.json",
         "hownow_cache.json",
     ):
         (tmp_path / name).write_text("{}", encoding="utf-8")

@@ -24,6 +24,7 @@ _CONTROL_FILES = frozenset(
         "ports.json",
         "worker_settings.json",
         "ui_panels.json",
+        "probes.json",
         "hownow_cache.json",
         "batch_schedules.json",
     }

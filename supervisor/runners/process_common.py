@@ -86,6 +86,12 @@ def default_child_env() -> dict[str, str]:
     return base_environment({"NO_COLOR": "1", "TERM": "dumb"})
 
 
+def guard_child_env(runner) -> dict[str, str] | None:
+    """Default child env plus the runner's access-guard overrides, if any."""
+    guard_env = dict(getattr(runner, "access_guard_env", None) or {})
+    return {**default_child_env(), **guard_env} if guard_env else None
+
+
 def windows_shell_for(exe: str) -> bool:
     """``shell=True`` is required to spawn npm ``.cmd``/``.bat`` shims on Windows."""
     return sys.platform == "win32" and exe.lower().endswith((".cmd", ".bat", ".ps1"))

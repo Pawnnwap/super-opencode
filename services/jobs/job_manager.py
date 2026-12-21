@@ -27,7 +27,6 @@ from supervisor.core.failure_class import (
 )
 from supervisor.core.loop import SupervisorLoop
 from supervisor.runners.command_common import PARALLEL_RUNS_ENV
-from supervisor.security.secrets import decrypt_secrets
 from supervisor.utils.config import SupervisorConfig
 from supervisor.utils.text_utils import sanitize_event_message
 
@@ -382,19 +381,10 @@ class JobManager:
 
     def config_from_state(self, job_id: str) -> SupervisorConfig | None:
         """Rebuild a SupervisorConfig from the job's stored record."""
-        from dataclasses import fields as dataclass_fields
-
         state = self.store.get_job_state(job_id)
         if not state:
             return None
-        raw = decrypt_secrets(dict(state.get("config") or {}))
-        names = {f.name for f in dataclass_fields(SupervisorConfig)}
-        kwargs = {k: v for k, v in raw.items() if k in names}
-        kwargs["protocol_path"] = Path(kwargs["protocol_path"])
-        kwargs["workspace"] = Path(kwargs["workspace"])
-        kwargs["protected_files"] = tuple(kwargs.get("protected_files") or ())
-        kwargs["harvest_job_ids"] = tuple(kwargs.get("harvest_job_ids") or ())
-        return SupervisorConfig(**kwargs)
+        return SupervisorConfig.from_state_dict(state.get("config") or {})
 
     def run_stored_job(self, job_id: str) -> bool:
         """Claim a PENDING record under an interprocess exclusive lock."""

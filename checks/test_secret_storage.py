@@ -65,6 +65,9 @@ def test_job_state_encrypts_and_restores_credentials(tmp_path, monkeypatch):
     )
     manager = JobManager(str(tmp_path / "store"))
     state = config.to_state_dict()
+    direct = SupervisorConfig.from_state_dict(state)
+    assert direct == config
+    assert isinstance(direct.access_whitelist, tuple)
     manager.store.save_job_state("run_secret", {"state": "PENDING", "config": state})
     raw = manager.store._get_job_path("run_secret").read_text(encoding="utf-8")
 

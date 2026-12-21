@@ -41,6 +41,7 @@ from supervisor.security.access_policy import (
     AccessPolicy,
     PolicyViolation,
 )
+from supervisor.utils.text_utils import shorten_single_line
 
 # Commands whose file effects cannot be bounded by argument inspection.
 _DENY_COMMANDS = frozenset(
@@ -307,12 +308,12 @@ class _Context:
 
     def visit(self, command: str, depth: int) -> None:
         if depth > 4:
-            self.deny(_short(command), "command nesting is too deep to verify")
+            self.deny(shorten_single_line(command), "command nesting is too deep to verify")
             return
 
         segments = _split_segments(command)
         if not segments:
-            self.deny(_short(command), "empty or unparseable command")
+            self.deny(shorten_single_line(command), "empty or unparseable command")
             return
         if len(segments) == 0:
             return
@@ -323,14 +324,14 @@ class _Context:
     def _segment(self, segment: str, depth: int) -> None:
         if _has_script_block(segment):
             self.deny(
-                _short(segment),
+                shorten_single_line(segment),
                 "script blocks cannot be verified; write the file with "
                 "Set-Content -LiteralPath <file> (literal path) instead",
             )
             return
         if "<<" in segment:
             self.deny(
-                _short(segment),
+                shorten_single_line(segment),
                 "heredocs cannot be verified; write the file with "
                 "Set-Content -LiteralPath <file> (literal path) instead",
             )
@@ -341,7 +342,7 @@ class _Context:
             return
         if any(token.dynamic for token in tokens):
             self.deny(
-                _short(segment),
+                shorten_single_line(segment),
                 "dynamic expansion cannot be verified; pass literal paths "
                 "and literal values in a gated command",
             )
@@ -1025,11 +1026,6 @@ def _write_intent(name: str, words: list[Token], index: int, path_positions: lis
     # an output (`--out <path>`). Treat it as a write; that keeps the read-only
     # whitelist read-only even for tools we have never seen.
     return "write"
-
-
-def _short(text: str, limit: int = 100) -> str:
-    flat = " ".join(text.split())
-    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
 __all__ = ["Token", "analyze", "kill_command_present", "kill_pids"]

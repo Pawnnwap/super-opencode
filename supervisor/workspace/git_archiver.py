@@ -59,15 +59,16 @@ from supervisor.utils.filesystem.path_filters import DEFAULT_IGNORE_DIRS
 from supervisor.workspace.ignore_patterns import IgnoreMatcher
 from supervisor.workspace.workspace_archiver import (
     _ARCHIVE_EXTRA_IGNORE_DIRS,
+    ARCHIVE_DIR,
     ArchiveResult,
     WorkspaceArchiver,
     load_archive_counter,
+    read_archive_dirs,
     save_archive_counter,
 )
 
 logger = logging.getLogger(__name__)
 
-ARCHIVE_DIR = ".archive"
 REPO_DIRNAME = "snapshots.git"
 REFS_DIRNAME = "refs"
 TAG_PREFIX = "snap/"
@@ -144,20 +145,6 @@ class GitWorkspaceArchiver:
             for key, value in os.environ.items()
             if not key.upper().startswith("GIT_")
         }
-        for key in (
-            "PATH",
-            "SYSTEMROOT",
-            "WINDIR",
-            "COMSPEC",
-            "TEMP",
-            "TMP",
-            "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-        ):
-            if key in os.environ:
-                env[key] = os.environ[key]
         env.update(
             {
                 "GIT_CONFIG_NOSYSTEM": "1",
@@ -548,25 +535,10 @@ class GitWorkspaceArchiver:
         return [t[len(TAG_PREFIX) :] for t in excess]
 
     def _legacy_archives(self) -> list[dict]:
-        archives: list[dict] = []
-        if not self.archive_root.is_dir():
-            return archives
-        for archive_dir in sorted(self.archive_root.iterdir()):
-            if not archive_dir.is_dir() or archive_dir.name.startswith("."):
-                continue
-            if archive_dir.name in (REPO_DIRNAME, REFS_DIRNAME):
-                continue
-            metadata_file = archive_dir / "archive_metadata.json"
-            metadata = {"name": archive_dir.name, "path": str(archive_dir)}
-            if metadata_file.exists():
-                try:
-                    metadata.update(
-                        json.loads(metadata_file.read_text(encoding="utf-8"))
-                    )
-                except (json.JSONDecodeError, OSError):
-                    pass
-            archives.append(metadata)
-        return archives
+        return read_archive_dirs(
+            self.archive_root,
+            exclude=(REPO_DIRNAME, REFS_DIRNAME),
+        )
 
     @staticmethod
     def _tree_size(root: Path) -> int:

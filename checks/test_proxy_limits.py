@@ -107,3 +107,26 @@ def test_server_and_nonstream_response_are_bounded():
     assert "_BoundedHTTPServer" in source
     assert "MAX_RESPONSE_BYTES" in source
     assert "resp.read(MAX_RESPONSE_BYTES + 1)" in source
+
+
+def test_proxy_headers_filtered_and_error_body_is_redacted(monkeypatch):
+    proxy = _proxy()
+    headers = proxy._forward_request_headers(
+        {
+            "Host": "proxy",
+            "Content-Length": "12",
+            "Connection": "keep-alive",
+            "Accept-Encoding": "gzip",
+            "Authorization": "Bearer abc",
+        },
+    )
+    assert headers == {"Authorization": "Bearer abc"}
+
+    monkeypatch.setattr(
+        proxy, "redact_text", lambda text: text.replace("URLPW", "[redacted]"),
+    )
+    handler = _Handler("/v1/responses", {})
+    proxy._send_proxy_error(handler, RuntimeError("upstream failed with URLPW"))
+    assert handler.status == 502
+    assert b"URLPW" not in handler.wfile.data
+    assert b"[redacted]" in handler.wfile.data
