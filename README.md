@@ -784,7 +784,7 @@ Quality ratings: `excellent` (≥90%) → `good` (≥75%) → `fair` (≥50%) �
 | log_level | "INFO" | Logging verbosity (DEBUG, INFO, WARNING, ERROR) |
 | log_detail | "headline" | Job-log detail: headline digests + `.full` sidecar, or "full" for verbatim events. Errors are always inline in full |
 | archive_backend | "git" | "git" = incremental snapshots in `.archive/snapshots.git`; "copy" = legacy full-copy snapshot dirs |
-| plan_mode_rounds | 1 | Number of planning rounds before execution (0 = no plan phase, direct execution) |
+| plan_mode_rounds | 2 | Number of planning rounds before execution (0 = no plan phase, direct execution) |
 | enable_occam_razor | False | Run the post-success redundancy-reduction pass on an archive copy |
 
 ### Custom Models and Providers

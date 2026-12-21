@@ -66,11 +66,11 @@ def _launch_from_env() -> str:
     raw = os.environ.get("SUPERVISOR_LAUNCH_WORKSPACES", "").strip()
     if not raw:
         return "no launch request"
-    rounds_raw = os.environ.get("SUPERVISOR_LAUNCH_PLAN_ROUNDS", "1").strip()
+    rounds_raw = os.environ.get("SUPERVISOR_LAUNCH_PLAN_ROUNDS", "2").strip()
     try:
         rounds = int(rounds_raw)
     except ValueError:
-        rounds = 1
+        rounds = 2
     sync_max_parallel_jobs()
     manager = get_job_manager()
     batch_id = f"study_{time_mod.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"

@@ -44,7 +44,7 @@ class LiveJobScreen:
         self.base_path = base_path
         # Harvest jobs have no code/test/review pipeline to show.
         self.show_phase = job_type != "harvest"
-        self.max_tokens = int(app_state.get("max_tokens") or 150000)
+        self.max_tokens = int(app_state.get("max_tokens") or 524288)
         self._read_failures = 0
         self._report_signature = None
         self._failure_signature = None

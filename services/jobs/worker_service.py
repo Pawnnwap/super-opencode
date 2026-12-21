@@ -403,7 +403,7 @@ def main() -> int:
     os.environ.setdefault(JUDGE_CAP_ENV, str(judge_limit))
     manager = JobManager(
         store_dir=str(store_dir),
-        max_parallel_jobs=int(settings.get("max_parallel_jobs") or 4),
+        max_parallel_jobs=int(settings.get("max_parallel_jobs") or 16),
         max_stored_jobs=int(settings.get("max_stored_jobs") or 50),
     )
     reexec = os.environ.pop("SOP_JOB_WORKER_REEXEC", "") == "1"
@@ -544,7 +544,7 @@ def main() -> int:
             if settings != applied_settings:
                 if "max_parallel_jobs" in settings:
                     manager.set_max_parallel_jobs(
-                        int(settings.get("max_parallel_jobs") or 4),
+                        int(settings.get("max_parallel_jobs") or 16),
                     )
                 if "max_stored_jobs" in settings:
                     manager.set_max_stored_jobs(

@@ -130,7 +130,7 @@ def _render_launch_form(
         with ui.row().classes("sop-row"):
             plan_rounds = ui.number(
                 i18n.t("Plan mode rounds"),
-                value=int(app_state.get("plan_mode_rounds", 1)),
+                value=int(app_state.get("plan_mode_rounds", 2)),
                 min=0,
                 max=10,
                 on_change=lambda _e: _persist(),

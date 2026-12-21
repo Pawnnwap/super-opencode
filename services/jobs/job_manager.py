@@ -186,7 +186,7 @@ class JobManager:
     def __init__(
         self,
         store_dir: str = JOB_STORE_DIR,
-        max_parallel_jobs: int = 4,
+        max_parallel_jobs: int = 16,
         max_stored_jobs: int = 50,
     ):
         self.store = JobStateStore(store_dir)

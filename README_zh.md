@@ -563,7 +563,7 @@ requirements.txt                    备用依赖列表（核心 + 静态分析�
 | max_protected_files_for_suggestions | 5 | 建议中显示的最大受保护文件数 |
 | read_external_feedback | False | 允许外部反馈注入 |
 | log_level | "INFO" | 日志详细程度（DEBUG、INFO、WARNING、ERROR） |
-| plan_mode_rounds | 1 | 执行前的规划轮数（0 = 无规划阶段，直接执行） |
+| plan_mode_rounds | 2 | 执行前的规划轮数（0 = 无规划阶段，直接执行） |
 | enable_occam_razor | False | 在归档副本上运行成功后的冗余精简阶段 |
 
 ### 自定义模型与提供商

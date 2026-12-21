@@ -20,7 +20,7 @@ def get_job_manager():
     global _manager
     if _manager is None:
         store_dir = JOB_STORE_DIR
-        max_parallel = int(app_state.get("max_parallel_jobs") or 4)
+        max_parallel = int(app_state.get("max_parallel_jobs") or 16)
         max_stored = int(app_state.get("max_stored_jobs") or 50)
         if os.environ.get("SOP_JOB_WORKER") == "1":
             from services.jobs.job_manager import JobManager
@@ -49,5 +49,5 @@ def sync_max_parallel_jobs() -> None:
     it lands in worker_settings.json for the daemon to apply.
     """
     manager = get_job_manager()
-    manager.set_max_parallel_jobs(int(app_state.get("max_parallel_jobs") or 4))
+    manager.set_max_parallel_jobs(int(app_state.get("max_parallel_jobs") or 16))
     manager.set_max_stored_jobs(int(app_state.get("max_stored_jobs") or 50))

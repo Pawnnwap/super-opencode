@@ -93,8 +93,8 @@ class SupervisorConfig:
     # the stored verdict without another LLM call.
     reuse_identical_verdicts: bool = True
     # Pre-execution planning rounds. 0 = no plan phase (direct execution);
-    # the default is one round.
-    plan_mode_rounds: int = 1
+    # the default is two rounds.
+    plan_mode_rounds: int = 2
     enable_occam_razor: bool = False
     # Goal guard (book ch.8 exit validation): treat the judge's DONE as a
     # proposal validated against deterministic evidence before the run ends.

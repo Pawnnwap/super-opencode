@@ -85,14 +85,14 @@ DEFAULTS: dict = {
     "opencode_executable": "",
     "max_retries": 3,
     "context_threshold": 60,
-    "max_tokens": 150000,
+    "max_tokens": 524288,
     "timeout": 120,
-    "plan_mode_rounds": 1,
+    "plan_mode_rounds": 2,
     # "headline" = one key line per event, full bodies in the job sidecar;
     # "full" = verbatim events (debugging).
     "log_detail": "headline",
     # Upper bound on concurrently RUNNING jobs; extras queue as PENDING.
-    "max_parallel_jobs": 4,
+    "max_parallel_jobs": 16,
     # Terminal jobs beyond this count lose their log payloads (.logs/.full)
     # on the next enqueue; state summaries stay for the board history.
     "max_stored_jobs": 50,

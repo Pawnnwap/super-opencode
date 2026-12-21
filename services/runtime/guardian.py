@@ -553,9 +553,9 @@ def job_counts() -> tuple[int, int, int]:
             running += 1
     settings = _read_json(JOB_STORE / "worker_settings.json")
     try:
-        max_parallel = int(settings.get("max_parallel_jobs") or 4)
+        max_parallel = int(settings.get("max_parallel_jobs") or 16)
     except (TypeError, ValueError):
-        max_parallel = 4
+        max_parallel = 16
     return pending, running, max(1, max_parallel)
 
 

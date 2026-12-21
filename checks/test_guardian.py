@@ -250,7 +250,7 @@ def test_job_counts_does_not_hide_old_active_jobs(tmp_path, monkeypatch):
         os.utime(path, (1000 + index, 1000 + index))
     os.utime(old, (1, 1))
 
-    assert guardian.job_counts() == (0, 1, 4)
+    assert guardian.job_counts() == (0, 1, 16)
 
 
 def test_wait_for_worker_exit_clears_the_still_fresh_lock(tmp_path, monkeypatch):
