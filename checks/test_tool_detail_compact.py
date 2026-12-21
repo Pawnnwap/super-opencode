@@ -14,6 +14,7 @@ absolute exe paths become bare names, `$env:VAR="…"; ` preludes vanish.
 import json
 import time
 
+from supervisor.analyzers.loop_detector import LoopDetector
 from supervisor.runners.codex_support.stream import classify_line as codex_classify
 from supervisor.runners.command_common import compact_tool_detail
 from supervisor.runners.opencode_support.stream import (
@@ -234,4 +235,139 @@ def test_quoted_spaced_long_path_stays_linear():
     started = time.perf_counter()
     compact_tool_detail(detail)
     assert time.perf_counter() - started < 2.0
+
+
+# --------------------------------------------------------------------------- #
+# Tool-call identity must include the call arguments.                        #
+#                                                                            #
+# Incident (2026-12-21 study batch): the run was killed as a "tool loop:    #
+# repeated the same tool call ([read] ab_workflow.py)".                      #
+# The seven reads were a sequential scan of one 93 KB file with different   #
+# offset/limit pairs; the marker dropped offset/limit, so all seven looked   #
+# identical and max_consecutive=6 fired.                                     #
+# --------------------------------------------------------------------------- #
+
+_AB_WORKFLOW = r"D:\studies\llm_research\template_studies\study_example\ab_workflow.py"
+
+# The seven chunked reads from the killed session (10:37:48-10:38:05), in
+# trace order.
+_INCIDENT_READS = (
+    (1, 125),
+    (860, 140),
+    (1200, 60),
+    (225, 200),
+    (660, 145),
+    (1107, 95),
+    (425, 240),
+)
+
+
+def _opencode_tool_marker(tool, inp):
+    part = {
+        "type": "tool",
+        "tool": tool,
+        "state": {"status": "completed", "input": inp},
+    }
+    event = opencode_classify(json.dumps({"type": "tool_use", "part": part}))
+    assert event is not None and event.kind == "tool"
+    return event.marker
+
+
+def test_chunked_reads_of_one_file_are_distinct_markers():
+    markers = [
+        _opencode_tool_marker(
+            "read", {"path": _AB_WORKFLOW, "offset": off, "limit": lim},
+        )
+        for off, lim in _INCIDENT_READS
+    ]
+    assert len(set(markers)) == len(_INCIDENT_READS), markers
+    for (off, lim), marker in zip(_INCIDENT_READS, markers):
+        assert f"offset={off}" in marker, marker
+        assert f"limit={lim}" in marker, marker
+        assert "ab_workflow.py" in marker, marker
+
+
+def test_incident_chunked_read_scan_never_fires_the_loop_detector():
+    detector = LoopDetector()
+    signals = [
+        detector.record_tool(
+            _opencode_tool_marker(
+                "read", {"path": _AB_WORKFLOW, "offset": off, "limit": lim},
+            ),
+        )
+        for off, lim in _INCIDENT_READS
+    ]
+    assert signals == [None] * len(_INCIDENT_READS)
+
+
+def test_identical_read_chunks_are_STILL_a_loop():
+    # Negative control: the same slice repeated six times is the real loop
+    # the detector exists for, and the marker still collapses it to one key.
+    detector = LoopDetector()
+    marker = _opencode_tool_marker(
+        "read", {"path": _AB_WORKFLOW, "offset": 1, "limit": 125},
+    )
+    signals = [detector.record_tool(marker) for _ in range(6)]
+    assert signals[-1] is not None
+    assert "repeated the same tool call" in signals[-1].reason
+
+
+def test_offset_zero_is_part_of_the_identity():
+    marker = _opencode_tool_marker(
+        "read", {"path": _AB_WORKFLOW, "offset": 0, "limit": 100},
+    )
+    assert "offset=0" in marker, marker
+    assert "limit=100" in marker, marker
+
+
+def test_chunked_reads_stay_distinct_when_the_path_hits_the_cap():
+    long_path = "D:\\" + "\\".join(f"segment{i}" for i in range(40)) + "\\big.py"
+    a = _opencode_tool_marker("read", {"path": long_path, "offset": 1, "limit": 50})
+    b = _opencode_tool_marker("read", {"path": long_path, "offset": 51, "limit": 50})
+    assert len(a) <= 208 and len(b) <= 208  # marker prefix + capped detail + digest
+    assert a != b
+
+
+def test_command_is_kept_when_a_description_is_present():
+    # `description` wins the primary-detail slot for readability; the command
+    # must still be in the identity, or two different commands sharing one
+    # description collapse into a single marker.
+    a = _opencode_tool_marker(
+        "bash",
+        {"description": "check the probe", "command": "python probe_a.py"},
+    )
+    b = _opencode_tool_marker(
+        "bash",
+        {"description": "check the probe", "command": "python probe_b.py"},
+    )
+    assert a != b, (a, b)
+    assert "probe_a.py" in a and "probe_b.py" in b
+
+
+def test_shell_command_identity_unchanged():
+    marker = _opencode_tool_marker("bash", {"command": "ls -l probe.txt"})
+    assert marker == "[bash] ls -l probe.txt"
+
+
+def test_grep_pattern_identity_includes_the_searched_path():
+    a = _opencode_tool_marker("grep", {"pattern": "sweep_share", "path": "D:\\a"})
+    b = _opencode_tool_marker("grep", {"pattern": "sweep_share", "path": "D:\\b"})
+    assert a != b, (a, b)
+
+
+def test_write_and_edit_identity_includes_content_digests():
+    w_a = _opencode_tool_marker("write", {"path": "out.txt", "content": "alpha"})
+    w_b = _opencode_tool_marker("write", {"path": "out.txt", "content": "beta"})
+    w_a2 = _opencode_tool_marker("write", {"path": "out.txt", "content": "alpha"})
+    assert w_a != w_b
+    assert w_a == w_a2  # identical writes still collapse to one key
+    e_a = _opencode_tool_marker(
+        "edit",
+        {"path": "design.md", "oldString": "one", "newString": "two"},
+    )
+    e_b = _opencode_tool_marker(
+        "edit",
+        {"path": "design.md", "oldString": "one", "newString": "three"},
+    )
+    assert e_a != e_b
 

@@ -33,6 +33,7 @@ changes its event schema.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 
@@ -49,6 +50,32 @@ _TOOL_DETAIL_KEYS = (
     "file_path",
     "path",
 )
+
+# Call arguments that select WHICH slice of a resource a call reads. Two reads
+# of the same file at different offsets are a sequential scan, not a repeat;
+# leaving them out of the marker made seven chunked reads of ab_workflow.py
+# look like one identical call and killed the run as a "tool loop"
+# (2026-12-21 study batch). Appended to the marker so the loop detector can
+# tell the chunks apart.
+_TOOL_PAGING_KEYS = ("offset", "limit")
+
+# Call arguments whose exact text IS the call's identity (file contents, patch
+# bodies). They can be huge, so only a short digest is appended.
+_TOOL_CONTENT_KEYS = ("content", "oldString", "newString", "old_string", "new_string")
+
+# Secondary string arguments appended when they are not already the primary
+# detail: a command hidden behind a description, or the path a grep/glob
+# pattern searches (same pattern over a different tree = a different call).
+_TOOL_SECONDARY_KEYS = ("command", "path")
+
+_TOOL_DIGEST_CHARS = 8
+
+
+def _arg_digest(value: str) -> str:
+    """Short stable digest of one content-bearing call argument."""
+    return hashlib.sha1(value.encode("utf-8", "replace")).hexdigest()[
+        :_TOOL_DIGEST_CHARS
+    ]
 
 
 @dataclass
@@ -107,24 +134,51 @@ def tool_marker_from(tool, inp) -> str:
     """Compact ``[tool] <intent>`` marker from a tool name + input payload.
 
     Shared by the opencode parser (``tool_use`` part) and the pi parser
-    (``toolCall`` block): the loop detector keys on the marker, so the tool's
-    CONTENT must be preserved — repeated calls on different content must
-    yield different markers.
+    (``toolCall`` block): the loop detector keys on the marker, so the call's
+    IDENTITY must be preserved — repeated calls on different arguments
+    (different read offsets, different commands, different edit contents)
+    must yield different markers, while identical repeats still collapse.
+
+    The primary detail stays the human-readable one (first key from
+    ``_TOOL_DETAIL_KEYS``); the distinguishing arguments are appended as
+    compact qualifiers (``offset=225 limit=200``, a command hidden behind a
+    description, the path a pattern searches, a content digest).
     """
     if not isinstance(tool, str) or not tool.strip():
         tool = "tool"
 
-    detail = ""
+    parts: list[str] = []
     if isinstance(inp, dict):
+        primary_key = ""
         for key in _TOOL_DETAIL_KEYS:
             val = inp.get(key)
             if isinstance(val, str) and val.strip():
-                detail = val.strip()
+                parts.append(val.strip())
+                primary_key = key
                 break
+        pathish = primary_key in ("path", "filePath", "file_path")
+        for key in _TOOL_SECONDARY_KEYS:
+            if key == primary_key or (key == "path" and pathish):
+                continue
+            val = inp.get(key)
+            if isinstance(val, str) and val.strip():
+                parts.append(f"{key}={val.strip()}")
+        for key in _TOOL_PAGING_KEYS:
+            val = inp.get(key)
+            if val is None or isinstance(val, bool):
+                continue
+            if isinstance(val, (int, float)):
+                parts.append(f"{key}={val}")
+            elif isinstance(val, str) and val.strip():
+                parts.append(f"{key}={val.strip()}")
+        for key in _TOOL_CONTENT_KEYS:
+            val = inp.get(key)
+            if isinstance(val, str) and val:
+                parts.append(f"{key}#{_arg_digest(val)}")
 
-    if detail:
-        detail = compact_tool_detail(detail, TOOL_DETAIL_LIMIT)
-        return f"[{tool}] {detail}"
+    if parts:
+        identity = compact_tool_detail(" ".join(parts), TOOL_DETAIL_LIMIT)
+        return f"[{tool}] {identity}"
     return f"[{tool}]"
 
 

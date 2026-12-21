@@ -4,6 +4,10 @@ import logging
 from collections.abc import Callable, Generator
 
 from supervisor.runners.opencode_support.command_builder import build_cmd
+from supervisor.runners.opencode_support.session import (
+    interrupt_session,
+    wait_until_session_idle,
+)
 from supervisor.runners.opencode_support.stream import classify_line
 from supervisor.runners.process_common import (
     ConfigErrorPolicy,
@@ -127,7 +131,63 @@ def _run_once(
             ),
         )
 
-    return run_prompt_common(
+    notes: list[tuple[str, str]] = []
+
+    def _stop_server_session() -> None:
+        """Stop the agent the opencode server is still running after a kill.
+
+        ``opencode run`` is a client of the background service: killing the
+        CLI only drops its wait request (HTTP 499); the server keeps executing
+        the turn and its tools keep writing the workspace. Without this
+        interrupt the worker restarts a fresh session and reviews THAT trace
+        while the old session goes on running the pipeline (2026-12-21
+        study batch). Interrupting the session and waiting for it to go idle
+        keeps the reviewed session the only one running the pipeline.
+        """
+        session_id = getattr(runner, "_session_id", None)
+        if not session_id:
+            return
+        if not interrupt_session(
+            session_id,
+            workspace=runner.workspace,
+            opencode_executable=runner.opencode_executable,
+            find_opencode_fn=find_opencode_fn,
+        ):
+            notes.append(
+                (
+                    "warn",
+                    (
+                        f"Could not interrupt opencode session {session_id} "
+                        "after the process kill; the server may still be running it."
+                    ),
+                )
+            )
+            return
+        idle = wait_until_session_idle(
+            session_id,
+            workspace=runner.workspace,
+            opencode_executable=runner.opencode_executable,
+            find_opencode_fn=find_opencode_fn,
+        )
+        if idle:
+            notes.append(
+                (
+                    "info",
+                    f"Interrupted opencode session {session_id} after the process kill.",
+                )
+            )
+        else:
+            notes.append(
+                (
+                    "warn",
+                    (
+                        f"Interrupted opencode session {session_id}, but it is still "
+                        "active on the server; it may race the restarted session."
+                    ),
+                )
+            )
+
+    yield from run_prompt_common(
         runner,
         prompt,
         engine="opencode",
@@ -161,4 +221,7 @@ def _run_once(
             ),
         ),
         tokens_from_outcome=lambda outcome: outcome.tokens_total,
+        on_kill=_stop_server_session,
     )
+    for level, msg in notes:
+        yield {"level": level, "msg": msg}

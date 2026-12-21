@@ -129,6 +129,7 @@ def run_prompt_common(
     config_error: ConfigErrorPolicy,
     tokens_from_outcome: Callable[[StreamOutcome], int] | None = None,
     session_from_outcome: Callable[[StreamOutcome], str | None] | None = None,
+    on_kill: Callable[[], None] | None = None,
 ) -> Generator[dict]:
     """Run one agent prompt through subprocess and update runner state.
 
@@ -140,6 +141,9 @@ def run_prompt_common(
     usage). ``session_from_outcome`` returns the resumable session id when the
     engine reports one in-stream (codex thread id, pi session id); engines
     that capture sessions out-of-band (opencode) pass ``None``.
+    ``on_kill`` is the engine seam invoked after an engine tree-kill (loop,
+    cancel, timeout, provider abort) so a client/server engine can interrupt
+    the server-side session the killed CLI left running.
     """
     prompt = coerce_str(prompt, f"prompt ({engine} _run_prompt)")
 
@@ -225,6 +229,7 @@ def run_prompt_common(
                 loop_detector=LoopDetector(),
                 abort_on=provider_connection_error,
                 cancel_event=_cancel_event(runner),
+                on_kill=on_kill,
             )
 
             if outcome.cancelled:

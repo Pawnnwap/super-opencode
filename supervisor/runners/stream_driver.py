@@ -117,6 +117,7 @@ def consume_process_stream(
     loop_detector=None,
     abort_on: Callable[[str], str | None] | None = None,
     cancel_event: threading.Event | None = None,
+    on_kill: Callable[[], None] | None = None,
 ) -> Generator[dict, None, StreamOutcome]:
     """Stream *proc* stdout via *classify_line*, yield live tool markers.
 
@@ -132,7 +133,20 @@ def consume_process_stream(
     error line matches a provider-down signature — but only while the turn
     has produced no model text and no tool activity, so a healthy run whose
     agent merely *mentions* connection errors is never aborted.
+
+    ``on_kill`` runs after every engine tree-kill (loop, cancel, timeout,
+    provider abort). Engines whose CLI is only a client of a background
+    service use it to stop the server-side session: killing the client does
+    not stop the work the session keeps doing.
     """
+
+    def _kill_engine() -> None:
+        _kill_process_tree(proc)
+        if on_kill is not None:
+            try:
+                on_kill()
+            except Exception:
+                logger.warning("engine on_kill hook failed", exc_info=True)
     text_parts: list[str] = []
     prose_parts: list[str] = []
     markers: list[str] = []
@@ -241,7 +255,7 @@ def consume_process_stream(
                     "Provider unreachable (%s) before any model output — "
                     "aborting the turn fast", reason,
                 )
-                _kill_process_tree(proc)
+                _kill_engine()
                 break
         if event is not None and (
             (event.kind == "text" and event.text) or event.kind == "tool"
@@ -267,7 +281,7 @@ def consume_process_stream(
                 if signal is not None:
                     looped = True
                     loop_reason = f"{signal.reason} ({signal.marker})"
-                    _kill_process_tree(proc)
+                    _kill_engine()
                     break
                 if event.made_progress:
                     # A successfully applied patch is forward progress even
@@ -299,7 +313,7 @@ def consume_process_stream(
             }
 
     if cancelled:
-        _kill_process_tree(proc)
+        _kill_engine()
         # The direct child dies here; the daemon reader/stderr threads may
         # still be blocked on a pipe inherited by a detached descendant. They
         # must not delay the cancelled job, so no join and only a short reap.
@@ -310,7 +324,7 @@ def consume_process_stream(
     else:
         if timed_out or looped or aborted:
             if timed_out:
-                _kill_process_tree(proc)
+                _kill_engine()
             # Best-effort: fold any lines already buffered before the kill, so
             # a timeout/loop-kill still preserves partial output. No live
             # yields here.
