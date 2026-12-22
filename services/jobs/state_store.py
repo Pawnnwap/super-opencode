@@ -27,6 +27,7 @@ _CONTROL_FILES = frozenset(
         "probes.json",
         "hownow_cache.json",
         "batch_schedules.json",
+        "launch_schedules.json",
     }
 )
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")

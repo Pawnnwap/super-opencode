@@ -89,6 +89,7 @@ def _render_launch_form(
     *,
     locked: bool = False,
     missing: list[str] | None = None,
+    board_ref: dict | None = None,
 ) -> None:
     """Launch controls: parameters left, the single action right."""
     missing = list(missing or [])
@@ -166,10 +167,20 @@ def _render_launch_form(
             ).tooltip(
                 i18n.t("How each parallel instance's workspace is seeded."),
             ).classes("w-72")
-            # Plain text input, not type=datetime-local: the native control's
+            # Plain text inputs, not type=datetime-local: the native control's
             # empty-state placeholder ("yyyy/mm/日" under a Chinese browser)
             # follows the browser locale and cannot be overridden from web
             # code. The explicit placeholder pins the displayed format.
+            scheduled_start = ui.input(
+                i18n.t("Scheduled start (optional)"),
+                value="",
+                placeholder="yyyy/mm/dd hh:mm",
+            ).classes("w-56").tooltip(
+                i18n.t(
+                    "Local date/time to launch this task later. Leave empty "
+                    "to launch now."
+                ),
+            )
             scheduled_cancel = ui.input(
                 i18n.t("Scheduled cancel (optional)"),
                 value="",
@@ -215,8 +226,61 @@ def _render_launch_form(
             )
             return job_ids
 
+        def _schedule_launch(
+            count: int,
+            *,
+            init_mode: str,
+            plan_rounds: int,
+            occam: bool,
+            skills: bool,
+            launch_at: float,
+            cancel_at: float | None,
+        ) -> dict:
+            from services.jobs.launch_schedule import schedule_batch_launch
+
+            save_and_apply_settings()
+            sync_max_parallel_jobs()
+            harvest_config = None
+            if cancel_at is not None:
+                from services.webui.pages.harvest import harvest_config_template
+
+                harvest_config = harvest_config_template(workspace)
+            store = getattr(get_job_manager(), "store", None)
+            if store is None:
+                raise ValueError("job manager has no store for the scheduled start")
+            return schedule_batch_launch(
+                store.store_dir,
+                launch_at,
+                workspace=workspace,
+                replicas=count,
+                init_mode=init_mode,
+                session_state=dict(app_state.as_mapping()),
+                plan_mode_rounds=plan_rounds,
+                enable_occam_razor=occam,
+                enable_supervisor_skills=skills,
+                harvest_config=harvest_config,
+                harvest_parallel=int(app_state.get("harvest_parallel") or 1),
+                cancel_at=cancel_at,
+            )
+
         async def _launch() -> None:
             count = int(replicas.value or 1)
+            start_at: float | None = None
+            raw_start = str(scheduled_start.value or "").strip()
+            if raw_start:
+                from services.jobs.launch_schedule import validate_launch_at
+
+                try:
+                    start_at = validate_launch_at(raw_start)
+                except ValueError:
+                    ui.notify(
+                        i18n.tr(
+                            "Invalid scheduled start time: {value}",
+                            value=raw_start,
+                        ),
+                        type="negative",
+                    )
+                    return
             cancel_at: float | None = None
             raw_cancel = str(scheduled_cancel.value or "").strip()
             if raw_cancel:
@@ -242,12 +306,46 @@ def _render_launch_form(
                         type="warning",
                     )
                     return
+            if start_at is not None and cancel_at is not None and cancel_at <= start_at:
+                ui.notify(
+                    i18n.t(
+                        "Scheduled cancel time must be after the scheduled start time."
+                    ),
+                    type="negative",
+                )
+                return
             # The enqueue walks the whole job store and builds configs; it
             # runs off the event loop (io_bound) so serving keeps going while
             # it works. The button stays disabled until it settles - a rapid
             # double click cannot launch the same task twice.
             async with busy_buttons(launch_button):
                 try:
+                    if start_at is not None:
+                        await nicegui_run.io_bound(
+                            _schedule_launch,
+                            count,
+                            init_mode=str(init_mode.value or "copy"),
+                            plan_rounds=int(plan_rounds.value or 0),
+                            occam=bool(occam.value),
+                            skills=bool(skills.value),
+                            launch_at=start_at,
+                            cancel_at=cancel_at,
+                        )
+                        ui.notify(
+                            i18n.tr(
+                                "Scheduled start: {time}",
+                                time=time.strftime(
+                                    "%Y-%m-%d %H:%M",
+                                    time.localtime(start_at),
+                                ),
+                            ),
+                        )
+                        scheduled_start.value = ""
+                        board = (board_ref or {}).get("board")
+                        if board is not None:
+                            await board.refresh()
+                            board.timer.active = True
+                        return
                     if count > 1:
                         job_ids = await nicegui_run.io_bound(
                             _launch_batch,
@@ -369,8 +467,13 @@ async def render(job_id: str = "") -> None:
         kicker="Execute",
     )
     _render_readiness(workspace, ready=proto_ok)
-    # Launch parameters first, then the on-demand sweep, then the board.
-    _render_launch_form(workspace, locked=locked, missing=missing)
+    # Launch parameters first, then the on-demand sweep, then the board. The
+    # holder lets the form wake the board after a schedule is saved: an idle
+    # board pauses its own timer, and the new pending-launch card must show.
+    board_ref: dict = {}
+    _render_launch_form(
+        workspace, locked=locked, missing=missing, board_ref=board_ref,
+    )
     HowNowPanel()
 
     # The board's "Auto-refresh" switch owns the cadence; this states it, and
@@ -380,4 +483,5 @@ async def render(job_id: str = "") -> None:
         icon=icons.SECTION_BOARD,
         hint="live · 1.5 s refresh",
     )
-    JobBoard(manager, "run")
+    board = JobBoard(manager, "run")
+    board_ref["board"] = board

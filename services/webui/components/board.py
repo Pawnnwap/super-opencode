@@ -19,6 +19,7 @@ from services.jobs.job_states import (
     ATTENTION_JOB_STATES,
     TERMINAL_JOB_STATES,
 )
+from services.jobs.launch_schedule import load_launch_schedules
 from services.webui import i18n, icons, theme
 from services.webui.components.busy import busy_buttons
 from services.webui.components.kit import (
@@ -59,6 +60,17 @@ def _fmt_cancel_at(schedule: dict, fmt: str = "%Y-%m-%d %H:%M") -> str:
         return time.strftime(
             fmt,
             time.localtime(float(schedule.get("cancel_at") or 0)),
+        )
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+def _fmt_launch_at(schedule: dict, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """Local timestamp of a scheduled launch's start time, '' when unreadable."""
+    try:
+        return time.strftime(
+            fmt,
+            time.localtime(float(schedule.get("launch_at") or 0)),
         )
     except (TypeError, ValueError, OSError):
         return ""
@@ -118,6 +130,7 @@ class JobBoard:
     _harvest_problems: ClassVar[list[str]] = []
     _harvest_problem_signature: ClassVar[tuple[str, ...]] = ()
     _batch_schedules: ClassVar[dict[str, dict]] = {}
+    _launch_schedules: ClassVar[dict[str, dict]] = {}
 
     def __init__(
         self,
@@ -149,18 +162,25 @@ class JobBoard:
         self._harvest_problems: list[str] = []
         self._harvest_problem_signature: tuple[str, ...] = ()
         self._batch_schedules = {}
+        self._launch_schedules = {}
+        self._scheduled_signature = None
         # batch ids whose inline schedule editor the operator has open. Part
         # of the card signature so a board rebuild cannot swallow typed text.
         self._open_editors: set[str] = set()
         # Text typed into an open editor. A tick that changes a member's state
         # still rebuilds the whole column, so the draft is what survives it.
         self._editor_draft: dict[str, str] = {}
+        # Pending scheduled starts (launch_schedules.json) get the same inline
+        # editor state, keyed by schedule id.
+        self._open_launch_editors: set[str] = set()
+        self._launch_editor_draft: dict[str, str] = {}
 
         self._build_filters()
         self._empty_signature = None
         self.queue_col = ui.column().classes("w-full")
         with self.queue_col:
             self._empty_label = ui.column().classes("w-full")
+            self.scheduled_col = ui.column().classes("w-full")
             self.active_col = ui.column().classes("w-full")
             # Built ONCE and never re-created: only its contents and
             # visibility change. Re-creating the expansion per refresh (the
@@ -267,6 +287,9 @@ class JobBoard:
         if self.job_type == "run":
             self._collected, self._harvest_problems = scan_harvest_dirs(harvest_dirs)
             self._batch_schedules = load_batch_schedules(
+                getattr(store, "store_dir", None),
+            )
+            self._launch_schedules = load_launch_schedules(
                 getattr(store, "store_dir", None),
             )
             signature = tuple(self._harvest_problems)
@@ -473,6 +496,9 @@ class JobBoard:
         chips.append(metric(attention, i18n.t("need attention"), "bad"))
         self.metrics_label.set_content("".join(chips))
 
+        pending_launches = self._pending_launches()
+        self._render_scheduled(pending_launches)
+
         filters_active = (
             self.state_filter.value != "All states"
             or self.workspace_filter.value != "All workspaces"
@@ -497,7 +523,10 @@ class JobBoard:
             self.history_grid.clear()
             self.history_exp.set_visibility(False)
             self._render_empty(any_jobs=bool(jobs))
-            if may_pause_autorefresh(self.auto_refresh.value, active, incomplete):
+            if pending_launches:
+                if self.auto_refresh.value and not self.timer.active:
+                    self.timer.active = True
+            elif may_pause_autorefresh(self.auto_refresh.value, active, incomplete):
                 self.timer.active = False
             return
         self._empty_label.set_visibility(False)
@@ -548,6 +577,239 @@ class JobBoard:
             # rebuilds that member state changes force.
             batch_id in getattr(self, "_open_editors", frozenset()),
         )
+
+    def _launch_editors(self) -> set[str]:
+        editors = getattr(self, "_open_launch_editors", None)
+        if editors is None:
+            editors = set()
+            self._open_launch_editors = editors
+        return editors
+
+    def _launch_drafts(self) -> dict[str, str]:
+        drafts = getattr(self, "_launch_editor_draft", None)
+        if drafts is None:
+            drafts = {}
+            self._launch_editor_draft = drafts
+        return drafts
+
+    def _pending_launches(self) -> dict[str, dict]:
+        """Pending scheduled starts shown above the Active Queue (run board)."""
+        if getattr(self, "job_type", "run") != "run":
+            return {}
+        records = getattr(self, "_launch_schedules", None) or {}
+        return {
+            str(schedule_id): record
+            for schedule_id, record in records.items()
+            if isinstance(record, dict)
+            and str(record.get("status") or "") in {"scheduled", "launching"}
+        }
+
+    def _render_scheduled(self, pending: dict[str, dict]) -> None:
+        """Render the run board's pending scheduled starts.
+
+        Kept in its own column (never in active_col): a pending launch has no
+        job record yet, so it must not be part of the job-card signature or be
+        cleared when the job list is empty.
+        """
+        col = getattr(self, "scheduled_col", None)
+        if col is None:
+            return
+
+        def _sort_key(item: tuple[str, dict]) -> tuple[float, str]:
+            schedule_id, record = item
+            try:
+                launch_at = float(record.get("launch_at") or 0)
+            except (TypeError, ValueError):
+                launch_at = 0.0
+            return launch_at, schedule_id
+
+        ordered = sorted(pending.items(), key=_sort_key)
+        editors = self._launch_editors()
+        signature = tuple(
+            (
+                schedule_id,
+                str(record.get("status") or ""),
+                record.get("workspace"),
+                record.get("replicas"),
+                record.get("launch_at"),
+                record.get("cancel_at"),
+                schedule_id in editors,
+            )
+            for schedule_id, record in ordered
+        )
+        if signature == getattr(self, "_scheduled_signature", None):
+            return
+        self._scheduled_signature = signature
+        col.clear()
+        if not pending:
+            return
+        with col:
+            theme.section_head(
+                "Scheduled starts",
+                icon=icons.SCHEDULED_START,
+                count=len(pending),
+                hint="fires automatically from the worker",
+            )
+            with ui.element("div").classes("sop-cards sop-cards--jobs"):
+                for schedule_id, record in ordered:
+                    self._render_scheduled_card(schedule_id, record)
+
+    def _render_scheduled_card(self, schedule_id: str, record: dict) -> None:
+        status = str(record.get("status") or "")
+        try:
+            replicas = max(1, int(record.get("replicas") or 1))
+        except (TypeError, ValueError):
+            replicas = 1
+        workspace = (
+            Path(str(record.get("workspace") or "")).name
+            or i18n.t("(no workspace)")
+        )
+        editing = (
+            schedule_id in self._launch_editors()
+            and status == "scheduled"
+        )
+        with ui.card().classes("sop-jobcard sop-jobcard--pending gap-2"):
+            with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
+                ui.icon(icons.SCHEDULED_START).classes("sop-icon-accent")
+                ui.label(workspace).classes(
+                    "sop-jobcard__id truncate grow min-w-0",
+                ).tooltip(str(record.get("workspace") or ""))
+                chip = (
+                    i18n.tr("{n} replica(s)", n=replicas)
+                    if replicas > 1
+                    else i18n.t("single task")
+                )
+                ui.html(f'<span class="chip chip--accent">{escape(chip)}</span>')
+            with ui.row().classes("w-full items-center gap-1 flex-wrap"):
+                if status == "scheduled":
+                    theme.icon_button(
+                        icons.SCHEDULED_START,
+                        i18n.t("Edit scheduled start"),
+                        on_click=lambda s=schedule_id: self._toggle_launch_editor(s),
+                    ).classes("sop-iconbtn")
+                if status == "launching":
+                    ui.label(i18n.t("Launching task…")).classes(
+                        "sop-jobcard__meta",
+                    )
+                else:
+                    stamp = _fmt_launch_at(record) or "?"
+                    ui.label(
+                        i18n.tr("Scheduled start: {time}", time=stamp),
+                    ).classes("sop-jobcard__meta mono")
+                try:
+                    cancel_at = float(record.get("cancel_at") or 0)
+                except (TypeError, ValueError):
+                    cancel_at = 0.0
+                cancel_stamp = (
+                    _fmt_cancel_at({"cancel_at": cancel_at})
+                    if cancel_at > 0
+                    else ""
+                )
+                if cancel_stamp:
+                    ui.label(
+                        i18n.tr("Scheduled cancel: {time}", time=cancel_stamp),
+                    ).classes("sop-jobcard__meta mono")
+            if editing:
+                with ui.row().classes("w-full items-center gap-1 flex-nowrap"):
+                    scheduled_value = _fmt_launch_at(
+                        record, "%Y/%m/%d %H:%M",
+                    )
+                    draft = self._launch_drafts().get(schedule_id)
+                    time_input = ui.input(
+                        placeholder="yyyy/mm/dd hh:mm",
+                        value=draft if draft is not None else scheduled_value,
+                        on_change=lambda e, s=schedule_id: self._remember_launch_draft(s, e),
+                    ).classes("w-40 mono").props("dense")
+                    apply_button = ui.button(
+                        i18n.t("Apply"),
+                        on_click=lambda: self._apply_launch_inline(
+                            time_input, apply_button, schedule_id,
+                        ),
+                    ).props("color=primary dense size=sm")
+                    ui.button(
+                        i18n.t("Remove"),
+                        on_click=lambda s=schedule_id: self._remove_launch_inline(s),
+                    ).props("flat dense color=red size=sm")
+                    ui.space()
+                    ui.button(
+                        i18n.t("Close"),
+                        on_click=lambda s=schedule_id: self._toggle_launch_editor(s),
+                    ).props("flat dense size=sm")
+
+    def _remember_launch_draft(self, schedule_id: str, event) -> None:
+        self._launch_drafts()[schedule_id] = str(event.value or "")
+
+    async def _toggle_launch_editor(self, schedule_id: str) -> None:
+        editors = self._launch_editors()
+        if schedule_id in editors:
+            editors.discard(schedule_id)
+        else:
+            editors.add(schedule_id)
+        self._launch_drafts().pop(schedule_id, None)
+        await self.refresh()
+
+    async def _apply_launch_inline(
+        self,
+        time_input,
+        apply_button,
+        schedule_id: str,
+    ) -> None:
+        """Validate the inline editor's time, then move the scheduled start."""
+        from services.jobs.launch_schedule import (
+            load_launch_schedules,
+            update_scheduled_launch,
+            validate_launch_at,
+        )
+
+        store_dir = self.job_manager.store.store_dir
+        raw = str(time_input.value or "").strip()
+        async with busy_buttons(apply_button):
+            try:
+                launch_at = validate_launch_at(raw)
+            except ValueError:
+                ui.notify(
+                    i18n.tr("Invalid scheduled start time: {value}", value=raw),
+                    type="negative",
+                )
+                return
+            try:
+                record = load_launch_schedules(store_dir).get(schedule_id) or {}
+                status = str(record.get("status") or "")
+                if status != "scheduled":
+                    raise ValueError(
+                        f"scheduled launch {schedule_id} is no longer pending "
+                        f"({status or 'unknown'})",
+                    )
+                updated = update_scheduled_launch(store_dir, schedule_id, launch_at)
+                ui.notify(
+                    i18n.tr(
+                        "Scheduled start moved to {time}",
+                        time=_fmt_launch_at(updated),
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - a dead Apply is worse
+                ui.notify(
+                    redact_text(f"{type(exc).__name__}: {exc}"),
+                    type="negative",
+                )
+                return
+        self._launch_editors().discard(schedule_id)
+        self._launch_drafts().pop(schedule_id, None)
+        await self.refresh()
+
+    async def _remove_launch_inline(self, schedule_id: str) -> None:
+        from services.jobs.launch_schedule import remove_scheduled_launch
+
+        store_dir = self.job_manager.store.store_dir
+        try:
+            remove_scheduled_launch(store_dir, schedule_id)
+        except Exception as exc:  # noqa: BLE001 - surface it, never a dead button
+            ui.notify(redact_text(f"{type(exc).__name__}: {exc}"), type="negative")
+            return
+        self._launch_editors().discard(schedule_id)
+        self._launch_drafts().pop(schedule_id, None)
+        ui.notify(i18n.t("Scheduled start removed"))
+        await self.refresh()
 
     def _render_active(self, active: list[dict]) -> None:
         signature = tuple(self._card_signature(j) for j in active)

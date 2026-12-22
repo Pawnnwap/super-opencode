@@ -34,6 +34,7 @@ from services.jobs.code_freshness import (
 from services.jobs.file_lock import FileLock
 from services.jobs.job_manager import JobManager, claim_order
 from services.jobs.job_states import JOB_STORE_DIR, WORKER_SETTINGS_FILE
+from services.jobs.launch_schedule import process_due_launch_schedules
 from services.runtime import death_capture
 from services.runtime.log_paths import log_path
 from supervisor.security.redaction import install_log_redaction
@@ -553,9 +554,12 @@ def main() -> int:
                 applied_settings = dict(settings)
                 logger.info("applied settings: %s", applied_settings)
 
-            # Scheduled batch cancels + their automatic harvests. Runs before
-            # the pending scan so replicas still queued are cancelled rather
-            # than claimed for a new turn.
+            # Scheduled task starts, then scheduled batch cancels + their
+            # automatic harvests. Both run before the pending scan so due
+            # launches are enqueued and replicas still queued for a cancel are
+            # cancelled rather than claimed for a new turn.
+            pulse.note("launch-schedules")
+            process_due_launch_schedules(manager, now)
             pulse.note("batch-schedules")
             process_due_batch_schedules(manager, now)
 
