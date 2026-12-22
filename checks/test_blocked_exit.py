@@ -862,6 +862,53 @@ def test_a_conditional_failure_condition_is_not_a_closure_order(tmp_path):
     assert loop._blocked_assessment(verdict) == ""
 
 
+def test_approved_rescue_consumes_the_stale_terminal_assertion(tmp_path):
+    """An approved recovery plan supersedes the old goal_terminal line.
+
+    run_8ff1b9c0 wrote one goal_terminal; every later judged turn re-read the
+    same line and forced a fresh rescue until one failed and closed the run.
+    """
+    from datetime import UTC, datetime
+
+    loop = _loop(
+        tmp_path,
+        min_turns_before_blocked=0,
+        blocked_after_stagnant_verdicts=99,
+    )
+    loop._task_turn = 20
+    audit = tmp_path / ".opencode" / "goal_audit.jsonl"
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    audit.write_text(
+        json.dumps({
+            "event": "goal_terminal",
+            "reason": "unreachable before recovery",
+            "ts": datetime.now(UTC).isoformat(),
+        }) + "\n",
+        encoding="utf-8",
+    )
+    verdict = _structured(("T4 tier", False))
+    assert "declared this run terminally closed" in loop._blocked_assessment(
+        verdict,
+    )
+
+    loop._blocked_agent_asserted = True
+    loop._reset_blocked_accounting()  # what an approved unblock plan does
+    assert loop._blocked_agent_asserted is False
+    assert loop._blocked_assessment(verdict) == ""
+
+    with audit.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({
+                "event": "goal_terminal",
+                "reason": "new closure after recovery",
+                "ts": datetime.now(UTC).isoformat(),
+            }) + "\n",
+        )
+    assert "declared this run terminally closed" in loop._blocked_assessment(
+        verdict,
+    )
+
+
 def test_agent_closure_bypasses_the_turn_floor(tmp_path):
     loop = _loop(tmp_path, min_turns_before_blocked=12)
     loop._task_turn = 1

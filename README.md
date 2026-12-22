@@ -373,12 +373,12 @@ on). Four evidence-bound triggers, all behind a turn floor
 
 A blocked run writes `blocked_report.md` with the reason and lands as a
 BLOCKED job on the board; the operator, not the loop, chooses the next move.
-When jev is enabled the *first* blocked verdict is held for one supervised
-recovery attempt (see below); later blocked verdicts close immediately.
+When jev is enabled every blocked verdict is held for a supervised recovery
+attempt (see below); a failed or rejected rescue closes the run as BLOCKED.
 The durable state is written too: `closed` when the closure is supported (or
-harness-measured), `blocked` when the agent asserted it but the facts hold
-measured evidence of reachability (a passing gate or a ceiling that meets the
-bar) — never left at `running`. An all-open facts file is neutral, not
+harness-measured), `blocked` when the agent asserted it but the facts or the
+supervisor's own unblock analysis contradict it (measured reachability
+evidence, or an approved recovery plan the final rescue did not retract) — never left at `running`. An all-open facts file is neutral, not
 evidence, and does not override a terminal ruling.
 
 ### Structured decision service (jev)
@@ -447,8 +447,14 @@ Jev then rules `feasible` or `not_feasible` on that plan. A confident
 `feasible` cancels the blocked exit, resets the attainment/stagnation
 counters, saves the plan to `.opencode/unblock_plan.md`, and sends it to the
 executor as the next prompt. There is no rescue budget: every later blocked
-verdict starts the same process again, and only a jev rejection (or an
-unusable plan, judge outage, or jev outage) closes the run as BLOCKED.
+verdict starts the same process again. An approved plan also consumes the
+agent's terminal-assertion journal up to that point, so the superseded
+`goal_terminal` line cannot re-trigger a blocked exit on the next turn; only
+a new assertion counts. Only a confident jev `not_feasible` ruling endorsing
+closure writes the terminal `closed` state: an unusable plan, low-confidence
+ruling, judge outage, or jev outage closes the run as BLOCKED but leaves an
+agent-asserted target `blocked` (reopenable), with the supervisor's last
+approved unblock analysis quoted in the closure reason and report.
 
 **Bounded-decision audit.** Same client (`noul`/`choice`/`score`) can arbitrate.
 Ranked by **sureness × frequency**, where sureness (1–5) is how completely the

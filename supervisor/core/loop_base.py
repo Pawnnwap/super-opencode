@@ -49,6 +49,9 @@ class _ClosureNote:
     # Durable status written for the target: "closed" (terminal) or
     # "blocked" (this run is over, but a relaunch may resume the target).
     status: str = "closed"
+    # One-line cross-check conclusion prepended to the closure reason when
+    # the agent's own assertion conflicts with recorded evidence/analysis.
+    reason_note: str = ""
 
 
 def _ev(level: str, msg: object, **kwargs) -> Event:
@@ -258,6 +261,14 @@ class BaseLoop:
         # Why the run is closing as BLOCKED; also set by the agent-asserted
         # terminal-closure trigger.
         self._blocked_reason: str = ""
+        # Supervisor unblock-rescue analysis from the latest blocked exit.
+        # `_last_rescue` records the outcome of the most recent attempt;
+        # `_last_approved_rescue` keeps the most recent jev-approved recovery
+        # plan until a later confident ruling finds recovery infeasible. A
+        # failed rescue (no usable plan / arbiter outage) is NOT such a ruling
+        # and must not silently turn into agreement with an agent closure.
+        self._last_rescue: dict | None = None
+        self._last_approved_rescue: dict | None = None
         # Why the run is aborting, when it is NOT the normal max-retries path
         # (e.g. loop-persists abort). Drives the final failure report wording;
         # empty = retries exhausted.
@@ -1217,6 +1228,13 @@ class BaseLoop:
         the next blocked verdict, instead of re-closing on the counters that
         had already matured. A later blocked verdict starts a new rescue, so
         only jev's rejection ends the run.
+
+        The agent's terminal-assertion journal is consumed up to now as well:
+        an approved recovery plan supersedes the closure claim the agent had
+        already written, so that stale ``goal_terminal`` line cannot re-trigger
+        a blocked exit on the very next judged turn (one goal_terminal line
+        otherwise forced a fresh rescue every turn until one failed). Only a
+        new assertion written after the plan counts as a fresh closure claim.
         """
         self._progress.reset()
         self._unmet_streak, self._unmet_streak_sig = 0, ""
@@ -1226,6 +1244,26 @@ class BaseLoop:
         self._gate_high_water = None
         self._jev_closeout_pending = False
         self._blocked_agent_asserted = False
+        workspace = getattr(getattr(self, "config", None), "workspace", None)
+        if workspace is not None:
+            from supervisor.core.target_state import (
+                audit_journal_size,
+                closure_ruling_lines,
+            )
+
+            self._audit_baseline_offset = audit_journal_size(workspace)
+            self._closure_baseline = closure_ruling_lines(workspace)
+
+    def _note_rescue_outcome(self, outcome: str, **details) -> None:
+        """Record the supervisor rescue result for the closure cross-check."""
+        record = {"outcome": outcome, "ts": time.time(), **details}
+        self._last_rescue = record
+        if outcome == "approved":
+            self._last_approved_rescue = record
+        elif outcome == "jev_rejected":
+            # Only a confident infeasibility ruling supersedes an earlier
+            # approved recovery plan. An outage or unusable plan does not.
+            self._last_approved_rescue = None
 
     def _attempt_blocked_rescue(
         self,
@@ -1238,11 +1276,14 @@ class BaseLoop:
         Returns True only when jev confidently rules the plan feasible and the
         plan has been sent to the executor. Every other outcome - feature off,
         no arbiter, judge outage, no usable plan, jev rejection - returns False
-        so the caller closes the run exactly as before.
+        so the caller closes the run as before. The outcome is recorded so the
+        closure cross-check can tell a feasibility ruling from a failed rescue.
         """
         if not getattr(self.config, "enable_blocked_rescue", True):
+            self._note_rescue_outcome("skipped", detail="rescue disabled")
             return False
         if self._jev is None or self.supervisor is None:
+            self._note_rescue_outcome("skipped", detail="no arbiter or supervisor")
             return False
 
         from supervisor.core import unblock_rescue
@@ -1315,6 +1356,7 @@ class BaseLoop:
             experience=experience,
             web_evidence=web_evidence,
         )
+        plan_error = ""
         try:
             plan = str(
                 self.supervisor._chat(
@@ -1327,7 +1369,12 @@ class BaseLoop:
         except Exception:
             logger.warning("Unblock plan generation crashed", exc_info=True)
             plan = ""
+            plan_error = "plan generation crashed"
         if not unblock_rescue.plan_is_usable(plan):
+            self._note_rescue_outcome(
+                "no_usable_plan",
+                detail=plan_error or "empty, too short, or refusal-shaped plan",
+            )
             yield _ev(
                 "warn",
                 "Supervisor produced no usable unblock plan; closing as BLOCKED.",
@@ -1370,6 +1417,10 @@ class BaseLoop:
             logger.warning("Jev unblock review crashed", exc_info=True)
             decision = None
         if decision is None:
+            self._note_rescue_outcome(
+                "jev_unavailable",
+                detail="decision service unavailable",
+            )
             yield _ev(
                 "warn",
                 "Jev unblock review unavailable; closing as BLOCKED (fail-safe).",
@@ -1380,6 +1431,12 @@ class BaseLoop:
         yield from self._drain_jev_notes()
         feasible = decision.action == "feasible" and decision.confident
         if not feasible:
+            rejected = decision.action == "not_feasible" and decision.confident
+            self._note_rescue_outcome(
+                "jev_rejected" if rejected else "unresolved",
+                summary=decision.summary,
+                action=decision.action,
+            )
             yield _ev(
                 "warn",
                 f"Unblock plan rejected ({decision.summary}); closing as BLOCKED.",
@@ -1387,6 +1444,12 @@ class BaseLoop:
             return False
 
         self._reset_blocked_accounting()
+        self._note_rescue_outcome(
+            "approved",
+            summary=decision.summary,
+            action=decision.action,
+            probability=decision.probability,
+        )
         prompt = unblock_rescue.build_executor_prompt(
             reason=reason,
             plan=plan,
@@ -1423,8 +1486,17 @@ class BaseLoop:
 
         agent_asserted = bool(getattr(self, "_blocked_agent_asserted", False))
         state_note = self._closure_state_note(agent_asserted)
+        effective_reason = reason
+        if state_note.reason_note:
+            effective_reason = (
+                f"{state_note.reason_note} | original closure reason: {reason}"
+            )
+            # Keep the terminal event emitted by loop.py consistent with the
+            # report and durable state instead of repeating only the agent's
+            # uncorroborated assertion.
+            self._blocked_reason = effective_reason
         report = self.supervisor.report_final_status(
-            reason=f"Target unreachable, run closed as BLOCKED: {reason}",
+            reason=f"Target unreachable, run closed as BLOCKED: {effective_reason}",
             opencode_output="",
         )
         self._write(report + state_note.markdown, "blocked_report.md")
@@ -1432,27 +1504,70 @@ class BaseLoop:
         # "running" after the run closed, so a relaunch resumed it as if
         # nothing had happened. An agent-asserted closure is NOT taken at
         # face value for this irreversible write: when recorded feasibility
-        # facts hold measured evidence that the target is reachable, the
+        # facts or the supervisor's own unblock analysis contradict it, the
         # closure is the supervised agent's word against the evidence base —
         # record it as "blocked", not "closed" (this run still ends BLOCKED, so no more
         # turns are bought; a relaunch is the operator's explicit choice).
         mark_target_closed(
             self.config.workspace,
-            reason,
+            effective_reason,
             status="closed" if state_note.was_closed else state_note.status,
         )
-        update_experience(self.config.workspace, failed=[f"blocked: {reason}"])
+        update_experience(
+            self.config.workspace,
+            failed=[f"blocked: {effective_reason}"],
+        )
         self._record_structured_failure(
-            reason,
+            effective_reason,
             goal=self._memory_goal(),
-            challenges=[reason],
+            challenges=[effective_reason],
         )
         yield _ev(
             "warn",
-            f"Blocked exit: {reason}\n\nWrote blocked_report.md. The run is closing "
-            "as BLOCKED so the operator, not the loop, chooses the next move."
-            + state_note.event_suffix,
+            f"Blocked exit: {effective_reason}\n\nWrote blocked_report.md. The run "
+            "is closing as BLOCKED so the operator, not the loop, chooses the "
+            "next move." + state_note.event_suffix,
         )
+
+    def _rescue_closure_conflict(self) -> str:
+        """Supervisor unblock analysis that contradicts an agent closure, '' if none.
+
+        A confident ``jev_rejected`` ruling is a genuine feasibility finding
+        and endorses closing. An approved recovery plan contradicts a terminal
+        closure; a later failed rescue (no usable plan, arbiter outage, low
+        confidence) does not retract that plan and is not evidence of
+        infeasibility.
+        """
+        last = getattr(self, "_last_rescue", None)
+        if not isinstance(last, dict):
+            return ""
+        outcome = str(last.get("outcome", "") or "")
+        if outcome in {"", "skipped", "jev_rejected"}:
+            return ""
+        approved = getattr(self, "_last_approved_rescue", None)
+        if isinstance(approved, dict) and approved.get("outcome") == "approved":
+            summary = str(approved.get("summary", "") or "").strip()
+            jev = f" ({summary})" if summary else ""
+            if outcome == "approved":
+                return (
+                    "the supervisor's own approved unblock plan audited the "
+                    "executor record and supplied a feasible recovery route"
+                    f"{jev}; no later ruling found the target infeasible"
+                )
+            return (
+                "the supervisor's own last approved unblock plan audited the "
+                f"executor record and supplied a feasible recovery route{jev}, "
+                "and the later rescue attempt did not reach a feasibility "
+                f"ruling ({outcome}); that is not evidence the target is "
+                "unreachable"
+            )
+        if outcome in {"no_usable_plan", "jev_unavailable", "unresolved"}:
+            return (
+                "the supervisor's unblock rescue did not reach a feasibility "
+                f"ruling ({outcome}), so the agent's terminal assertion is not "
+                "corroborated"
+            )
+        return ""
 
     def _closure_state_note(self, agent_asserted: bool) -> _ClosureNote:
         """Decide whether BLOCKED also writes the irreversible closed status.
@@ -1480,7 +1595,40 @@ class BaseLoop:
             contradicted = bool(
                 assessment.reachable and _has_positive_reachability_evidence(assessment)
             )
+        rescue_conflict = (
+            self._rescue_closure_conflict() if agent_asserted else ""
+        )
 
+        if agent_asserted and rescue_conflict:
+            facts_note = (
+                " Recorded feasibility facts also contradict the closure."
+                if contradicted
+                else ""
+            )
+            detail = rescue_conflict + facts_note
+            return _ClosureNote(
+                was_closed=False,
+                markdown=(
+                    reopen_block
+                    + "The closure was the AGENT'S OWN assertion. However, the "
+                    "supervisor's own unblock analysis disagrees: "
+                    + detail
+                    + ". So the state was written as `blocked` (reopenable), "
+                    "not `closed`. This run bought no more turns; a relaunch "
+                    "will resume the target, and that is your explicit "
+                    "decision.\n"
+                ),
+                event_suffix=(
+                    " Target state recorded as blocked: the supervisor's own "
+                    "unblock analysis contradicts the agent-asserted closure."
+                ),
+                status="blocked",
+                reason_note=(
+                    "agent-asserted closure NOT corroborated ("
+                    + detail
+                    + "); recorded as blocked (reopenable), not closed"
+                ),
+            )
         if agent_asserted and contradicted:
             return _ClosureNote(
                 was_closed=False,
@@ -1497,6 +1645,11 @@ class BaseLoop:
                     "contradicts recorded feasibility facts."
                 ),
                 status="blocked",
+                reason_note=(
+                    "agent-asserted closure NOT corroborated (recorded "
+                    "feasibility facts still say the target is REACHABLE); "
+                    "recorded as blocked (reopenable), not closed"
+                ),
             )
         if agent_asserted:
             return _ClosureNote(
@@ -1504,8 +1657,8 @@ class BaseLoop:
                 markdown=(
                     reopen_block
                     + "The closure was the AGENT'S OWN assertion; no recorded "
-                    "feasibility facts contradict it, so the target was marked "
-                    "`closed`.\n"
+                    "feasibility facts or supervisor unblock analysis contradict "
+                    "it, so the target was marked `closed`.\n"
                     "To pursue this goal again: edit `.opencode/target_state.json` "
                     'and change `"status": "closed"` to `"running"`, or start '
                     "a fresh cycle with a revised protocol.md.\n"

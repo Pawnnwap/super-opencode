@@ -1027,6 +1027,88 @@ def test_jev_rejection_on_a_later_block_closes_the_run(tmp_path, monkeypatch):
     assert any("Unblock plan rejected" in event["msg"] for event in events)
 
 
+def _agent_asserted_rescue_loop(tmp_path, monkeypatch, **kwargs):
+    """Rescue loop whose blocked verdict is the agent's own closure claim."""
+    from supervisor.core.target_state import initialise_target_state
+
+    initialise_target_state(tmp_path, target="Reach 9 AB gates.")
+    loop = _rescue_loop(tmp_path, **kwargs)
+
+    def _agent_blocked(verdict, output=""):
+        loop._blocked_agent_asserted = True
+        return (
+            "the agent declared this run terminally closed "
+            "(goal_terminal: Unreachable in this session); further turns "
+            "cannot change the outcome"
+        )
+
+    loop._blocked_assessment = _agent_blocked
+    return loop
+
+
+def test_failed_rescue_does_not_close_against_an_approved_plan(tmp_path, monkeypatch):
+    """run_8ff1b9c0: an approved plan said premature give-up, then the final
+    rescue produced no usable plan — the run still closed as the agent's own
+    terminal claim and wrote the irreversible `closed` state."""
+    from supervisor.core.target_state import load_target_state
+
+    loop = _agent_asserted_rescue_loop(tmp_path, monkeypatch)
+    first = _run_rescue_judgement(loop, monkeypatch)
+    assert loop._state is LoopState.RUNNING
+    assert any("Blocked exit cancelled" in ev["msg"] for ev in first)
+
+    loop.supervisor.plan = "I cannot produce a recovery plan."
+    second = _run_rescue_judgement(loop, monkeypatch)
+
+    assert loop._state is LoopState.ENDED_BLOCKED
+    state = load_target_state(tmp_path)
+    assert state.status == "blocked"
+    assert "NOT corroborated" in state.last_reason
+    assert "supervisor's own" in state.last_reason
+    report = (tmp_path / "blocked_report.md").read_text(encoding="utf-8")
+    assert "supervisor's own unblock analysis disagrees" in report
+    assert "`blocked` (reopenable), not `closed`" in report
+    assert any(
+        "Blocked exit:" in ev["msg"] and "supervisor's own" in ev["msg"]
+        for ev in second
+    )
+
+
+def test_confident_rejection_after_approval_allows_closed_status(
+    tmp_path, monkeypatch,
+):
+    from supervisor.core.target_state import load_target_state
+
+    loop = _agent_asserted_rescue_loop(tmp_path, monkeypatch)
+    _run_rescue_judgement(loop, monkeypatch)
+    assert loop._state is LoopState.RUNNING
+
+    loop._jev = _RescueJev("not_feasible", 0.95)
+    _run_rescue_judgement(loop, monkeypatch)
+
+    assert loop._state is LoopState.ENDED_BLOCKED
+    assert load_target_state(tmp_path).status == "closed"
+
+
+def test_failed_rescue_without_an_approved_plan_stays_reopenable(
+    tmp_path, monkeypatch,
+):
+    from supervisor.core.target_state import load_target_state
+
+    loop = _agent_asserted_rescue_loop(
+        tmp_path, monkeypatch, plan="I cannot produce a recovery plan.",
+    )
+    events = _run_rescue_judgement(loop, monkeypatch)
+
+    assert loop._state is LoopState.ENDED_BLOCKED
+    state = load_target_state(tmp_path)
+    assert state.status == "blocked"
+    assert "did not reach a feasibility ruling" in state.last_reason
+    report = (tmp_path / "blocked_report.md").read_text(encoding="utf-8")
+    assert "supervisor's own unblock analysis disagrees" in report
+    assert any("no usable unblock plan" in ev["msg"] for ev in events)
+
+
 def test_rescue_without_jev_is_inert(tmp_path, monkeypatch):
     loop = _rescue_loop(tmp_path)
     loop._jev = None
