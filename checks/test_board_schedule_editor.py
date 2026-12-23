@@ -29,6 +29,10 @@ from services.webui.components.board import JobBoard
 class _Store:
     def __init__(self, store_dir) -> None:
         self.store_dir = store_dir
+        self._state = JobStateStore(str(store_dir))
+
+    def get_job_state(self, job_id: str):
+        return self._state.get_job_state(job_id)
 
 
 class _Manager:
@@ -120,6 +124,40 @@ def test_apply_reschedules_a_batch_whose_record_finished(tmp_path, monkeypatch):
     )
 
     record = load_batch_schedules(store.store_dir)["study_x"]
+    assert record["status"] == "scheduled"
+    assert record["cancel_at"] > time.time() + 600
+    assert notes and notes[0][1].get("type") is None
+
+
+def test_apply_schedules_a_standalone_run_by_job_id(tmp_path, monkeypatch):
+    """A running single run gets the same inline scheduled cancel as a batch."""
+    store = JobStateStore(str(tmp_path / "store"))
+    store.save_job_state(
+        "run_single",
+        {
+            "type": "run",
+            "state": "RUNNING",
+            "config": {"workspace": str(tmp_path / "ws")},
+        },
+    )
+    board = _board(store.store_dir, {})
+    notes = _noted(monkeypatch)
+
+    import services.webui.pages.harvest as harvest_page
+
+    monkeypatch.setattr(
+        harvest_page, "harvest_config_template", lambda *a, **k: {},
+    )
+
+    asyncio.run(
+        board._apply_inline(
+            _Input("2099/01/01 00:00"), _Button(), "run_single",
+        ),
+    )
+
+    record = load_batch_schedules(store.store_dir)["run_single"]
+    assert record["job_id"] == "run_single"
+    assert "batch_id" not in record
     assert record["status"] == "scheduled"
     assert record["cancel_at"] > time.time() + 600
     assert notes and notes[0][1].get("type") is None

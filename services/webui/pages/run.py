@@ -84,6 +84,41 @@ def _launch_run(
     )
 
 
+def _harvest_template(workspace: Path) -> dict:
+    """Snapshot the Harvester page settings for an automatic harvest."""
+    from services.webui.pages.harvest import harvest_config_template
+
+    return harvest_config_template(workspace)
+
+
+def _schedule_single_cancel(
+    job_id: str, cancel_at: float, workspace: Path,
+) -> None:
+    """Attach a scheduled cancel + auto-harvest to a just-enqueued run job."""
+    from services.jobs.batch_schedule import schedule_job_cancel
+
+    schedule_job_cancel(
+        get_job_manager().store.store_dir,
+        job_id,
+        cancel_at,
+        _harvest_template(workspace),
+        harvest_parallel=int(app_state.get("harvest_parallel") or 1),
+    )
+
+
+def _launch_single(
+    workspace: Path,
+    plan_rounds: int,
+    occam: bool,
+    skills: bool,
+    cancel_at: float | None = None,
+) -> str:
+    job_id = _launch_run(workspace, plan_rounds, occam, skills)
+    if cancel_at is not None:
+        _schedule_single_cancel(job_id, cancel_at, workspace)
+    return job_id
+
+
 def _render_launch_form(
     workspace: Path,
     *,
@@ -187,9 +222,8 @@ def _render_launch_form(
                 placeholder="yyyy/mm/dd hh:mm",
             ).classes("w-56").tooltip(
                 i18n.t(
-                    "Local date/time to cancel this batch; when reached, the "
-                    "whole batch is cancelled and then harvested automatically. "
-                    "Requires Parallel instances > 1."
+                    "Local date/time to cancel this task; when reached, it is "
+                    "cancelled and then harvested automatically."
                 ),
             )
 
@@ -206,11 +240,9 @@ def _render_launch_form(
 
             save_and_apply_settings()
             sync_max_parallel_jobs()
-            harvest_config = None
-            if cancel_at is not None:
-                from services.webui.pages.harvest import harvest_config_template
-
-                harvest_config = harvest_config_template(workspace)
+            harvest_config = (
+                _harvest_template(workspace) if cancel_at is not None else None
+            )
             _batch_id, job_ids, _cfgs = launch_study_batch(
                 app_state.as_mapping(),
                 get_job_manager(),
@@ -240,11 +272,9 @@ def _render_launch_form(
 
             save_and_apply_settings()
             sync_max_parallel_jobs()
-            harvest_config = None
-            if cancel_at is not None:
-                from services.webui.pages.harvest import harvest_config_template
-
-                harvest_config = harvest_config_template(workspace)
+            harvest_config = (
+                _harvest_template(workspace) if cancel_at is not None else None
+            )
             store = getattr(get_job_manager(), "store", None)
             if store is None:
                 raise ValueError("job manager has no store for the scheduled start")
@@ -295,15 +325,6 @@ def _render_launch_form(
                             value=raw_cancel,
                         ),
                         type="negative",
-                    )
-                    return
-                if count <= 1:
-                    ui.notify(
-                        i18n.t(
-                            "Scheduled cancel requires a batch (Parallel "
-                            "instances > 1)."
-                        ),
-                        type="warning",
                     )
                     return
             if start_at is not None and cancel_at is not None and cancel_at <= start_at:
@@ -380,14 +401,25 @@ def _render_launch_form(
                         target = f"/run/{job_ids[0]}"
                     else:
                         job_id = await nicegui_run.io_bound(
-                            _launch_run,
+                            _launch_single,
                             workspace,
                             int(plan_rounds.value or 0),
                             bool(occam.value),
                             bool(skills.value),
+                            cancel_at,
                         )
                         if job_id is None:
                             return
+                        if cancel_at is not None:
+                            ui.notify(
+                                i18n.tr(
+                                    "Scheduled cancel set for {time}",
+                                    time=time.strftime(
+                                        "%Y-%m-%d %H:%M",
+                                        time.localtime(cancel_at),
+                                    ),
+                                ),
+                            )
                         target = f"/run/{job_id}"
                 # BOTH branches need this, not just the batch one. Every way a
                 # launch fails is a filesystem/settings failure (``shutil.Error``

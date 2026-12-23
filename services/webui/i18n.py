@@ -421,16 +421,13 @@ _ZH: dict[str, str] = {
     "Edit scheduled start": "修改定时启动时间",
     "Launching task…": "正在启动任务…",
     "Scheduled cancel (optional)": "定时取消（可选）",
-    "Local date/time to cancel this batch; when reached, the whole batch is "
-    "cancelled and then harvested automatically. Requires Parallel instances "
-    "> 1.": "本地日期/时间：到点后取消该批次，并自动收割整个批次。仅适用于并行实例数 > 1 的批次。",
+    "Local date/time to cancel this task; when reached, it is cancelled and "
+    "then harvested automatically.": "本地日期/时间：到点后取消该任务，并自动收割其结果。",
     "Invalid scheduled cancel time: {value}": "无效的定时取消时间：{value}",
     "Scheduled cancel time must be in the future.": "定时取消时间必须晚于当前时间。",
-    "Scheduled cancel requires a batch (Parallel instances > 1).": "定时取消仅适用于批次（并行实例数 > 1）。",
     "Batch launched: {n} instance(s) · cancel scheduled at {time}": "批次已启动：{n} 个实例 · 定时取消于 {time}",
     "Scheduled cancel: {time}": "定时取消：{time}",
-    "After cancellation the whole batch is harvested automatically.": "取消完成后将自动收割整个批次。",
-    "Cancelling batch…": "正在取消批次…",
+    "After cancellation harvesting runs automatically.": "取消完成后将自动收割。",
     "Schedule cancel": "定时取消",
     "Apply": "应用",
     "Remove": "移除",

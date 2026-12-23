@@ -118,7 +118,7 @@ def _risky_calls_enclosed_by(path: str, func_name: str) -> set[str]:
         # single-instance path: launches via launch_job -> enqueue_job, which
         # raises ValueError (workspace collision), OSError (store write),
         # KeyError (missing setting).
-        ("services/webui/pages/run.py", "_launch", "_launch_run"),
+        ("services/webui/pages/run.py", "_launch", "_launch_single"),
         # Both launch branches run through io_bound: the worker's exception
         # re-raises at the await, so _launch's broad guard covers it.
         ("services/webui/pages/run.py", "_launch", "_launch_batch"),
@@ -152,7 +152,7 @@ def test_run_launch_guards_both_branches_not_just_the_batch():
     """The regression's exact shape: only the batch branch was guarded."""
     enclosed = _risky_calls_enclosed_by("services/webui/pages/run.py", "_launch")
     assert "_launch_batch" in enclosed
-    assert "_launch_run" in enclosed, (
+    assert "_launch_single" in enclosed, (
         "the single-instance path must be guarded too — that is the branch the "
         "operator's Launch click actually took"
     )
@@ -193,7 +193,7 @@ def test_no_bare_narrow_guard_around_launch_work():
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
             }
             for risky in ("enqueue_job", "launch_study_batch", "_launch_run",
-                          "build_supervisor_config"):
+                          "_launch_single", "build_supervisor_config"):
                 assert risky not in body_names, (
                     f"{path}:{func} guards {risky} with only {caught}"
                 )

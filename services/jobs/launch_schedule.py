@@ -10,8 +10,8 @@ lose the schedule.
 The record snapshots every launch input (workspace, replica settings and the
 settings used to build the config) at schedule time. Secrets stay encrypted on
 disk through :func:`supervisor.security.secrets.protect_secrets`. A scheduled
-start may also carry a cancel time; once the batch exists the worker writes the
-normal batch-cancel record for it.
+start may also carry a cancel time; once the task exists the worker writes the
+normal cancel record for it (batch-keyed or job-keyed).
 """
 
 from __future__ import annotations
@@ -149,8 +149,9 @@ def schedule_batch_launch(
 
     ``session_state`` is the settings mapping the launch will be built from,
     snapshotted now (with secrets encrypted on disk). ``cancel_at`` is optional
-    and follows the normal scheduled-cancel rules: it requires a batch
-    (``replicas > 1``) with a harvest template and must be after the start.
+    and follows the normal scheduled-cancel rules: it needs a harvest template
+    and must be after the start; a single task (``replicas == 1``) gets a
+    job-keyed cancel record, a batch a batch-keyed one.
     """
     replicas = int(replicas)
     if replicas < 1:
@@ -163,8 +164,6 @@ def schedule_batch_launch(
         raise ValueError("launch time must be in the future")
     cancel_epoch = float(cancel_at) if cancel_at is not None else 0.0
     if cancel_epoch:
-        if replicas <= 1:
-            raise ValueError("scheduled cancel requires a batch")
         if not harvest_config:
             raise ValueError("scheduled cancel requires harvest_config")
         if cancel_epoch <= start_epoch:
@@ -314,6 +313,16 @@ def _launch_scheduled_task(
         **overrides,
     )
     job_id = manager.enqueue_job("run", config)
+    if cancel_at:
+        from services.jobs.batch_schedule import schedule_job_cancel
+
+        schedule_job_cancel(
+            manager.store.store_dir,
+            job_id,
+            cancel_at,
+            dict(record.get("harvest_config") or {}),
+            harvest_parallel=int(record.get("harvest_parallel") or 1),
+        )
     return "", [job_id]
 
 

@@ -28,6 +28,7 @@ from services.jobs.batch_schedule import (
     process_due_batch_schedules,
     remove_batch_schedule,
     schedule_batch_cancel,
+    schedule_job_cancel,
     update_batch_cancel,
     validate_cancel_at,
 )
@@ -113,6 +114,7 @@ class FakeManager:
         self.store = store
         self.drain = drain
         self.cancelled_batches: list[str] = []
+        self.cancelled_jobs: list[str] = []
         self.enqueued: list[tuple[str, SupervisorConfig]] = []
 
     def cancel_batch(self, batch_id: str) -> list[str]:
@@ -128,6 +130,15 @@ class FakeManager:
             self.store.save_job_state(job_id, state)
             cancelled.append(job_id)
         return cancelled
+
+    def cancel_job(self, job_id: str) -> bool:
+        state = self.store.get_job_state(job_id) or {}
+        if state.get("state") not in ACTIVE_JOB_STATES:
+            return False
+        state["state"] = "STOPPING" if self.drain else "CANCELLED"
+        self.store.save_job_state(job_id, state)
+        self.cancelled_jobs.append(job_id)
+        return True
 
     def enqueue_job(self, job_type, config):
         self.enqueued.append((job_type, config))
@@ -228,6 +239,42 @@ def test_due_schedule_cancels_and_harvests_every_member(tmp_path):
     # Completed schedules never re-enqueue on later polls.
     assert process_due_batch_schedules(manager, now=now + 10) == []
     assert len(manager.enqueued) == 1
+
+
+def test_due_job_schedule_cancels_and_harvests_a_single_run(tmp_path):
+    """A standalone run's scheduled cancel cancels that one job and harvests
+    it — the same contract as a batch, keyed by job id."""
+    store = JobStateStore(str(tmp_path / "store"))
+    store.save_job_state(
+        "run_single",
+        {
+            "type": "run",
+            "state": "RUNNING",
+            "config": {"workspace": str(tmp_path / "ws")},
+        },
+    )
+    manager = FakeManager(store)
+    now = time.time()
+    record = schedule_job_cancel(
+        store.store_dir,
+        "run_single",
+        now - 1,
+        _harvest_template(tmp_path),
+    )
+    assert record["job_id"] == "run_single"
+    assert "batch_id" not in record
+
+    events = process_due_batch_schedules(manager, now=now)
+
+    assert events
+    assert manager.cancelled_jobs == ["run_single"]
+    assert len(manager.enqueued) == 1
+    job_type, config = manager.enqueued[0]
+    assert job_type == "harvest"
+    assert config.harvest_job_ids == ("run_single",)
+    saved = load_batch_schedules(store.store_dir)["run_single"]
+    assert saved["status"] == "done"
+    assert saved["job_id"] == "run_single"
 
 
 def test_parallel_harvesters_split_the_batch(tmp_path):

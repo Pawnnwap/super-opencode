@@ -6,7 +6,7 @@ Contract:
 - the worker poll launches the task at the due time: batches provision their
   replicas and enqueue one run each, single tasks run in the original
   workspace; a scheduled cancel attached to the same record is handed to the
-  normal batch-cancel scheduler;
+  normal cancel scheduler (batch-keyed or job-keyed);
 - a terminal record never re-enqueues, failures are surfaced on the record,
   and an interrupted launch is not silently retried.
 """
@@ -124,6 +124,14 @@ class RecordingManager:
                 self.store.save_job_state(job_id, state)
                 cancelled.append(job_id)
         return cancelled
+
+    def cancel_job(self, job_id: str) -> bool:
+        state = self.store.get_job_state(job_id) or {}
+        if state.get("state") not in ACTIVE_JOB_STATES:
+            return False
+        state["state"] = "CANCELLED"
+        self.store.save_job_state(job_id, state)
+        return True
 
 
 def test_parse_and_validate_launch_at_uses_local_absolute_time():
@@ -413,24 +421,49 @@ def test_remove_pending_launch_drops_it_before_execution(tmp_path):
     assert manager.enqueued == []
 
 
-def test_schedule_launch_validates_cancel_requires_batch(tmp_path):
+def test_scheduled_single_task_cancel_is_job_keyed(tmp_path):
+    """A single task takes the same scheduled cancel + auto-harvest as a
+    batch; its record lives in the shared schedule file keyed by job id."""
+    ws = _make_ws(tmp_path)
+    store_dir = tmp_path / "store"
+    manager = RecordingManager(store_dir)
+    now = time.time()
+    launch_at = now + 60
+    cancel_at = now + 120
+    record = schedule_batch_launch(
+        store_dir,
+        launch_at,
+        workspace=ws,
+        replicas=1,
+        session_state=_session_state(ws),
+        harvest_config=_harvest_template(ws),
+        cancel_at=cancel_at,
+    )
+
+    events = process_due_launch_schedules(manager, now=launch_at + 1)
+
+    assert events and len(manager.enqueued) == 1
+    job_id = load_launch_schedules(store_dir)[record["schedule_id"]]["job_ids"][0]
+    cancel_record = load_batch_schedules(store_dir)[job_id]
+    assert cancel_record["job_id"] == job_id
+    assert "batch_id" not in cancel_record
+    assert cancel_record["status"] == "scheduled"
+    assert cancel_record["cancel_at"] == cancel_at
+    assert cancel_record["harvest_config"]["engine"] == "pi"
+
+    process_due_batch_schedules(manager, now=cancel_at + 1)
+    assert load_batch_schedules(store_dir)[job_id]["status"] == "done"
+    harvest = next(
+        config for job_type, config, _m in manager.enqueued
+        if job_type == "harvest"
+    )
+    assert harvest.harvest_job_ids == (job_id,)
+
+
+def test_schedule_launch_validates_cancel_before_start(tmp_path):
     ws = _make_ws(tmp_path)
     store_dir = tmp_path / "store"
     now = time.time()
-    try:
-        schedule_batch_launch(
-            store_dir,
-            now + 60,
-            workspace=ws,
-            replicas=1,
-            session_state=_session_state(ws),
-            harvest_config=_harvest_template(ws),
-            cancel_at=now + 120,
-        )
-    except ValueError as exc:
-        assert "batch" in str(exc)
-    else:
-        raise AssertionError("scheduled cancel on a single task must raise")
     try:
         schedule_batch_launch(
             store_dir,
