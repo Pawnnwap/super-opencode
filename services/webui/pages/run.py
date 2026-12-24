@@ -161,6 +161,7 @@ def _render_launch_form(
             app_state["plan_mode_rounds"] = int(plan_rounds.value or 0)
             app_state["enable_occam_razor"] = bool(occam.value)
             app_state["enable_supervisor_skills"] = bool(skills.value)
+            app_state["workspace_template"] = str(template_select.value or "")
             app_state.schedule_save()
 
         with ui.row().classes("sop-row"):
@@ -184,6 +185,116 @@ def _render_launch_form(
                 "Show the supervisor a skill catalog it may load on demand "
                 "(LOAD_SKILL); judge-context only.",
             )
+            # Custom template store: named directories under <cwd>/templates/.
+            # The list is scanned per render; a template created later shows
+            # up after a page reload. A saved name that no longer exists
+            # falls back to "no template" instead of a dangling selection.
+            from supervisor.workspace.template_store import list_templates
+
+            templates = list_templates()
+            saved_template = str(app_state.get("workspace_template", "") or "")
+            if saved_template not in templates:
+                saved_template = ""
+            template_select = ui.select(
+                {"": i18n.t("(no template)"),
+                 **{name: name for name in templates}},
+                value=saved_template,
+                label=i18n.t("Workspace template"),
+                on_change=lambda _e: _persist(),
+            ).classes("w-56").tooltip(
+                i18n.t(
+                    "At run start, files missing from the workspace are copied "
+                    "in from <cwd>/templates/<name>/; existing files are never "
+                    "overwritten."
+                ),
+            )
+            # Template = complete bundle: workspace files (protocol, notes,
+            # ...) plus the loaded settings snapshot (all parameters, harvest
+            # included). Save snapshots the current cache + workspace files;
+            # Load applies the template's settings into the cache.
+            template_name_input = ui.input(
+                i18n.t("New template name"),
+                value="",
+                placeholder=i18n.t("template name"),
+            ).classes("w-44")
+
+            async def _save_template() -> None:
+                from services.config.settings import template_settings
+                from supervisor.workspace.template_store import (
+                    list_templates,
+                    save_template,
+                )
+
+                name = str(template_name_input.value or "").strip()
+                if not name:
+                    ui.notify(
+                        i18n.t("Enter a template name first."), type="warning",
+                    )
+                    return
+                ws = str(app_state.get("workspace") or "").strip()
+                if not ws or not Path(ws).is_dir():
+                    ui.notify(
+                        i18n.t("No usable workspace to save from."),
+                        type="warning",
+                    )
+                    return
+                try:
+                    await nicegui_run.io_bound(
+                        save_template,
+                        name,
+                        Path(ws),
+                        template_settings(dict(app_state.as_mapping())),
+                    )
+                except Exception as exc:  # noqa: BLE001 - must never be silent
+                    ui.notify(
+                        i18n.tr(
+                            "Save template failed: {detail}",
+                            detail=f"{type(exc).__name__}: {str(exc)[:300]}",
+                        ),
+                        type="negative",
+                    )
+                    return
+                names = list_templates()
+                template_select.options = {
+                    "": i18n.t("(no template)"),
+                    **{item: item for item in names},
+                }
+                template_select.value = name
+                template_select.update()
+                _persist()
+                template_name_input.value = ""
+                ui.notify(i18n.tr("Template saved: {name}", name=name))
+
+            def _load_template() -> None:
+                from services.config.settings import DEFAULTS
+                from supervisor.workspace.template_store import (
+                    load_template_settings,
+                )
+
+                name = str(template_select.value or "").strip()
+                if not name:
+                    ui.notify(i18n.t("Pick a template first."), type="warning")
+                    return
+                settings = load_template_settings(name)
+                if not settings:
+                    ui.notify(
+                        i18n.tr(
+                            "Template {name} has no saved settings.", name=name,
+                        ),
+                        type="warning",
+                    )
+                    return
+                for key, value in settings.items():
+                    if key in DEFAULTS:
+                        app_state[key] = value
+                app_state.flush()
+                ui.notify(
+                    i18n.tr("Loaded template settings: {name}", name=name),
+                )
+                ui.run_javascript("location.reload()")
+
+            theme.outline_button("Save template", on_click=_save_template)
+            theme.outline_button("Load template settings", on_click=_load_template)
         with ui.row().classes("sop-row"):
             replicas = ui.number(
                 i18n.t("Parallel instances"),

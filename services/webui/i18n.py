@@ -314,6 +314,23 @@ _ZH: dict[str, str] = {
     "protocol.md only": "仅 protocol.md",
     "Replica init": "副本初始化",
     "How each parallel instance's workspace is seeded.": "每个并行实例的工作区如何初始化。",
+    "(no template)": "(不使用模板)",
+    "Workspace template": "工作区模板",
+    "At run start, files missing from the workspace are copied "
+    "in from <cwd>/templates/<name>/; existing files are never "
+    "overwritten.": "启动时会把 <cwd>/templates/<name>/ 中工作区缺失的文件复制进去；"
+    "已有文件不会被覆盖。",
+    "New template name": "新模板名称",
+    "template name": "模板名称",
+    "Save template": "保存为模板",
+    "Load template settings": "加载模板设置",
+    "Enter a template name first.": "请先填写模板名称。",
+    "No usable workspace to save from.": "没有可用来保存模板的工作区。",
+    "Save template failed: {detail}": "保存模板失败：{detail}",
+    "Template saved: {name}": "模板已保存：{name}",
+    "Pick a template first.": "请先选择一个模板。",
+    "Template {name} has no saved settings.": "模板 {name} 没有已保存的设置。",
+    "Loaded template settings: {name}": "已加载模板设置：{name}",
     "on": "开",
     "off": "关",
     "Batch launched: {n} instance(s)": "已启动批次：{n} 个实例",

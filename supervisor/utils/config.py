@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 class SupervisorConfig:
     protocol_path: Path
     workspace: Path
+    # Custom workspace template (absolute directory; "" = none). Resolved at
+    # launch from <cwd>/templates/<name>/ and seeded into the workspace when
+    # the run starts: missing files are copied, existing ones are kept.
+    template_dir: str = ""
     max_retries: int = 3
     # Advisory context warning level. The engines compact their own context,
     # so this no longer triggers a supervisor-side compaction; session

@@ -14,7 +14,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from supervisor.security.secrets import decrypt_secrets, protect_secrets
+from supervisor.security.secrets import SECRET_KEYS, decrypt_secrets, protect_secrets
 
 _SETTINGS_FILE = Path(
     os.path.join(str(Path.home()), ".opencode_supervisor_settings.json"),
@@ -45,6 +45,7 @@ _PERSIST_KEYS = [
     "judge_max_concurrency",
     "harvest_prompt",
     "harvest_dir",
+    "workspace_template",
     "harvest_engine",
     "harvest_model",
     "harvest_parallel",
@@ -99,6 +100,9 @@ DEFAULTS: dict = {
     # Concurrent judge HTTP calls across the whole farm. The farm is one
     # worker process, so a process-local gate is exact.
     "judge_max_concurrency": 4,
+    # Workspace template name: a directory under <cwd>/templates/<name>/ whose
+    # missing files are seeded into the run workspace at run start.
+    "workspace_template": "",
     # Harvester: last operator prompt, output parent, and its own execution
     # engine/model (independent of the Protocol Wizard settings).
     "harvest_prompt": "",
@@ -130,6 +134,22 @@ DEFAULTS: dict = {
     # vocabulary stay English in both.
     "ui_lang": "en",
 }
+
+# Settings a template bundle leaves out: machine-local state (the workspace
+# path), UI preferences, the template selector itself, and credentials —
+# templates live in the repo cwd, where secrets must never be written.
+TEMPLATE_SKIP_KEYS = frozenset(
+    {"workspace", "ui_lang", "workspace_template", *SECRET_KEYS},
+)
+
+
+def template_settings(values: dict) -> dict:
+    """The settings subset stored inside a template bundle."""
+    return {
+        key: values[key]
+        for key in DEFAULTS
+        if key not in TEMPLATE_SKIP_KEYS and key in values
+    }
 
 
 def load_settings() -> dict:

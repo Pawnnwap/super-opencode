@@ -294,6 +294,9 @@ class BaseLoop:
         # (a plain function) and yielded into the event stream by
         # _do_judgement, like every other supervisor action.
         self._skill_events: list[tuple[str, str]] = []
+        # Relative paths seeded from the selected custom template at run start
+        # (filled by _setup_core_services; _run announces them as an event).
+        self._template_seeded: list[str] = []
 
     @property
     def _engine_name(self) -> str:
@@ -309,11 +312,42 @@ class BaseLoop:
         if self.runner:
             self.runner.stop()
 
+    def _seed_workspace_template(self) -> list[str]:
+        """Seed files the workspace lacks from the selected custom template.
+
+        Runs at run start (before the baseline snapshot), never at enqueue:
+        seeded files belong to the initial state, not to the agent's changes.
+        Missing files are copied, existing workspace files are never touched.
+        """
+        template_dir = str(getattr(self.config, "template_dir", "") or "").strip()
+        if not template_dir:
+            return []
+        from supervisor.workspace.template_store import seed_workspace_from_template
+
+        try:
+            seeded = seed_workspace_from_template(template_dir, self.config.workspace)
+        except OSError as exc:
+            logger.warning("Template seeding failed from %s: %s", template_dir, exc)
+            return []
+        if seeded:
+            logger.info(
+                "Seeded %d template file(s) from %s into %s",
+                len(seeded),
+                template_dir,
+                self.config.workspace,
+            )
+        return seeded
+
     def _setup_core_services(self, agent: str = ""):
         from supervisor.analyzers.codebase_analyzer import snapshot_codebase
         from supervisor.protocols.protocol import load_protocol
         from supervisor.utils.filesystem.gitignore_utils import update_gitignore_files
         from supervisor.workspace.workspace_archiver import create_archiver
+
+        # Seed the workspace from the selected custom template BEFORE the
+        # baseline snapshot / gitignore scan: seeded files are part of the
+        # initial state, never counted as agent changes.
+        self._template_seeded = self._seed_workspace_template()
 
         # Update .gitignore files
         modified_gitignores = update_gitignore_files(self.config.workspace)

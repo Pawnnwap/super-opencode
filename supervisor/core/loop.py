@@ -121,6 +121,14 @@ class SupervisorLoop(BaseLoop):
     # ------------------------------------------------------------------ #
 
     def _run(self) -> Generator[Event]:
+        if self._template_seeded:
+            names = ", ".join(self._template_seeded[:10])
+            more = " …" if len(self._template_seeded) > 10 else ""
+            yield _ev(
+                "info",
+                f"Seeded {len(self._template_seeded)} file(s) from template: "
+                f"{names}{more}",
+            )
         yield from self._archive_before_new_run()
 
         if self.config.plan_mode_rounds > 0:

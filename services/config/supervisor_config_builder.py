@@ -7,6 +7,16 @@ from typing import Any
 
 from supervisor.security.access_profile import merge_profile
 from supervisor.utils.config import SupervisorConfig
+from supervisor.workspace.template_store import resolve_template_dir
+
+
+def _resolve_template_dir(session_state: Mapping[str, Any]) -> str:
+    """Absolute directory of the selected custom template, '' when none/invalid."""
+    name = str(session_state.get("workspace_template", "") or "").strip()
+    if not name:
+        return ""
+    resolved = resolve_template_dir(name)
+    return str(resolved) if resolved else ""
 
 
 def _resolve_log_detail(session_state: Mapping[str, Any]) -> str:
@@ -32,6 +42,7 @@ def build_supervisor_config(
     defaults = {
         "protocol_path": protocol_path,
         "workspace": workspace,
+        "template_dir": _resolve_template_dir(session_state),
         "max_retries": int(session_state["max_retries"]),
         "context_threshold": session_state["context_threshold"] / 100.0,
         "engine": session_state.get("engine", "opencode") or "opencode",
